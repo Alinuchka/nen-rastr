@@ -1,0 +1,174 @@
+import {imageRequest} from './request.mjs';
+
+export const LIMIT = 5000;
+export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
+const endpoint='https://api.magnific.com/v2';
+const model='/images/generate/seedream-5-5';
+const cookie='__Host-rastr';
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
+const send=(data,status=200,extra={})=>Response.json(data,{status,headers:{...headers,...extra}});
+const error=(message,status=400)=>send({error:message},status);
+const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
+const codePattern=/^nen_[A-Za-z0-9_-]{24,64}$/;
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const safeId=/^[\w-]{1,80}$/;
+const sessionCookie=(v,ttl)=>({'Set-Cookie':cookie+'='+v+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='+ttl});
+function config(env){
+ const codes=(env.TEAM_CODES||'').split(/[,\s]+/).filter(Boolean);
+ return env.MAGNIFIC_API_KEY && codes.length>0 && codes.every(c=>codePattern.test(c)&&c!==env.MAGNIFIC_API_KEY) ? codes : [];
+}
+async function smallJson(req){
+ if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return null;
+ const reader=req.body?.getReader();
+ if(!reader)return null;
+ let body='',n=0;const decoder=new TextDecoder();
+ for(;;){
+   const {done,value}=await reader.read();if(done)break;
+   n+=value.length;
+   if(n>16000){await reader.cancel();return null}
+   body+=decoder.decode(value,{stream:true});
+ }
+ try{return JSON.parse(body+decoder.decode())}catch{return null}
+}
+
+export default {
+ async fetch(req,env){
+  const u=new URL(req.url);
+  if(!u.pathname.startsWith('/api/'))return env.ASSETS.fetch(req);
+  if(req.method!=='POST'||req.headers.get('origin')!==u.origin)return error('Доступ только из редактора.',403);
+  if(!config(env).length)return send({enabled:false});
+  try{
+    return await env.BUDGET.get(env.BUDGET.idFromName('nen-rastr-team')).fetch(req);
+  }catch{return error('Сервис временно недоступен. Проверьте остаток перед повтором.',503)}
+ }
+};
+
+export class TeamBudget {
+ constructor(state,env){
+  this.env=env;
+  const sql=state.storage.sql;
+  this.rows=(q,...args)=>Array.from(sql.exec(q,...args));
+  this.one=(...args)=>this.rows(...args)[0];
+  this.rows('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, member TEXT NOT NULL, expires INTEGER NOT NULL)');
+  this.rows('CREATE TABLE IF NOT EXISTS attempts (ip TEXT PRIMARY KEY, count INTEGER, expires INTEGER)');
+  this.rows('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, member TEXT, month TEXT, price INTEGER, remote TEXT, created INTEGER)');
+  this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
+ }
+ balance(){
+  const month=period();
+  const used=this.one('SELECT COALESCE(SUM(price),0) AS used FROM jobs WHERE month=?',month).used;
+  return {enabled:true,connected:true,month,limit:LIMIT,remaining:LIMIT-used};
+ }
+ // A single SQLite statement in one team object decides both concurrency and retries.
+ reserve(id,member,price){
+  const month=period();
+  return this.one('INSERT INTO jobs(id,member,month,price,created) SELECT ?,?,?,?,? WHERE (SELECT COALESCE(SUM(price),0) FROM jobs WHERE month=?) + ? <= ? ON CONFLICT(id) DO NOTHING RETURNING id',
+   id,member,month,price,Date.now(),month,price,LIMIT);
+ }
+ async fetch(req){
+  try{return await this.route(req)}
+  catch{return error('Нет ответа от Magnific. Если запрос уже ушёл, резерв сохранён. Проверьте историю генераций.',502)}
+ }
+ async route(req){
+  const path=new URL(req.url).pathname;
+  const input=await smallJson(req);
+  if(!input||typeof input!=='object'||Array.isArray(input))return error('Некорректный запрос.');
+  const codes=config(this.env);
+  if(!codes.length)return send({enabled:false});
+  const allowed=await Promise.all(codes.map(digest));
+  const now=Date.now();
+  const token=(req.headers.get('cookie')||'').split(/;\s*/).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
+  const key=await digest(token||'');
+  if(path==='/api/logout'){
+   this.rows('DELETE FROM sessions WHERE token=?',key);
+   return send({enabled:true,connected:false},200,sessionCookie('',0));
+  }
+  if(path==='/api/login'){
+   const ip=await digest(req.headers.get('cf-connecting-ip')||'local');
+   const member=await digest(typeof input.code==='string'?input.code:'');
+   this.rows('DELETE FROM attempts WHERE expires<=?',now);
+   this.rows('DELETE FROM sessions WHERE expires<=?',now);
+   this.rows('DELETE FROM jobs WHERE created<?',now-93*86400000);
+   if(this.one('SELECT count FROM attempts WHERE ip=?',ip)?.count>=10)return error('Слишком много попыток. Повторите через 10 минут.',429);
+   if(!allowed.includes(member)){
+    this.rows('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1',ip,now+600000);
+    return error('Код не подошёл. Проверьте его у дизайнера НЭН.',401);
+   }
+   const raw=crypto.randomUUID()+crypto.randomUUID();
+   const hash=await digest(raw);
+   this.rows('DELETE FROM sessions WHERE token=?',key);
+   this.rows('INSERT INTO sessions VALUES(?,?,?)',hash,member,now+43200000);
+   return send(this.balance(),200,sessionCookie(raw,43200));
+  }
+  const member=this.one('SELECT member FROM sessions WHERE token=? AND expires>?',key,now)?.member;
+  if(!member||!allowed.includes(member)){
+   if(path==='/api/status')return send({enabled:true,connected:false});
+   return error('Введите код НЭН заново.',401);
+  }
+  if(path==='/api/status')return send(this.balance());
+  const {id,text,count,quality}=input;
+  if(path==='/api/result'){
+   const job=typeof id==='string'&&uuid.test(id)&&this.one('SELECT remote FROM jobs WHERE id=? AND member=?',id,member);
+   if(!job)return error('Запрос не найден.',404);
+   if(!job.remote)return error('Генерация пока не подтверждена. Проверьте историю Magnific.',409);
+   return this.result(job.remote);
+  }
+  if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
+  let payload;
+  try{payload=imageRequest({text,count,quality})}catch{return error('Проверьте описание и формат.') }
+  if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
+  const quote=await this.api(model+'?dry_run=true',payload);
+  if(!quote.ok)return error('Magnific не подтвердил цену. Проверьте доступ к Seedream 5.5 и ключ API.',502);
+  const price=(await quote.json()).data;
+  if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
+  const amount=price.credits;
+  if(path==='/api/quote')return send({...this.balance(),price:amount});
+  if(typeof id!=='string'||!uuid.test(id)||input.price!==amount||input.month!==period())return error('Цена или месяц изменились. Запросите стоимость заново.',409);
+  if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
+  // Never resend an uncertain paid request, even on an upstream timeout.
+  const response=await this.api(model,payload);
+  if(!response.ok){
+   if([400,401,402,403,404,422,429].includes(response.status)){
+    this.rows('DELETE FROM jobs WHERE id=? AND remote IS NULL',id);
+    return error('Magnific отклонил запрос. Резерв снят.',502);
+   }
+   return error('Нет подтверждения от Magnific. Резерв сохранён во избежание перерасхода.',502);
+  }
+  const data=(await response.json()).data;
+  const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
+  if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
+  this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
+  return send({...this.balance(),id},202);
+ }
+ async api(path,body){
+  const h={'x-magnific-api-key':this.env.MAGNIFIC_API_KEY};
+  if(body)h['Content-Type']='application/json';
+  return fetch(endpoint+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(25000)});
+ }
+ async result(remote){
+  const path='/creations/'+remote;
+  const r=await this.api(path);
+  if(!r.ok)return error('Не удалось проверить результат в Magnific.',502);
+  const data=(await r.json()).data;
+  if(['queued','processing','pending','in_progress'].includes(data?.status))return send({pending:true},202);
+  if(data?.status!=='completed')return error('Генерация не завершилась. Проверьте историю в Magnific.',502);
+  let file=await this.api(path+'/download');
+  if(!(file.headers.get('content-type')||'').startsWith('image/')){
+   let url=file.headers.get('location');
+   if(!url&&file.ok){
+    const d=(await file.json()).data;
+    url=typeof d==='string'?d:d?.download_url||d?.url||d?.original_url;
+   }
+   if(!url&&file.ok)url=data.url;
+   if(!url)return error('Скачайте результат из Magnific и загрузите лист вручную.',502);
+   const target=new URL(url);
+   if(target.protocol!=='https:'||target.username||target.password||target.port||!/(^|\.)(magnific\.com|freepik\.com|freepik\.es|freepikcdn\.com|pikaso\.me|magnific\.ai)$/i.test(target.hostname))return error('Загрузите файл из истории Magnific вручную.',502);
+   // No API headers, cookies or automatic redirects on media requests.
+   file=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(25000)});
+  }
+  const mime=(file.headers.get('content-type')||'').split(';')[0];
+  if(!file.ok||!['image/png','image/webp'].includes(mime)||Number(file.headers.get('content-length'))>18000000)
+   return error('Нужен прозрачный PNG или WebP до 18 МБ. Проверьте результат в Magnific.',502);
+  return new Response(file.body,{headers:{...headers,'Content-Type':mime}});
+ }
+}

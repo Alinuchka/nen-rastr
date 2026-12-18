@@ -1,0 +1,37 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Растр · Личные коды</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f4fa;color:#191925;font:16px/1.5 "Segoe UI",sans-serif;margin:0}main{max-width:680px;margin:6vh auto;padding:32px;background:#fff;border-radius:20px}h1{font-size:30px;line-height:1.15;letter-spacing:-.7px}b{color:#4545e8}p{color:#515169}button,input,textarea{font:inherit;border:0;border-radius:10px;padding:10px 14px}input,textarea{background:#f3f3fa;width:100%;min-width:0}input[readonly],textarea{font:14px/1.5 Consolas,monospace}button{background:#4646ed;color:white;cursor:pointer;font-weight:600;white-space:nowrap}button:hover{background:#3434bd}label,.item{display:flex;align-items:center;gap:12px;margin:10px 0}#n{width:85px}textarea{resize:vertical}small{display:block;color:#545468;margin:16px 0}#status{color:#3434bd}h2{font-size:19px;margin:28px 0 8px}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #111}
+@media(max-width:560px){main{margin:0;padding:20px}label{flex-wrap:wrap}.item{gap:4px}button{padding:10px;font-size:14px}}
+</style></head>
+<body><main><b>Растр · НЭН</b><h1>Коды для команды</h1>
+<p>Один код на человека. Страница работает локально, ничего не отправляет и не сохраняет. Закройте её после настройки.</p>
+<label>Участников <input type="number" value="5" min="1" max="30" id="n"><button id="make">Создать коды</button></label>
+<section hidden id="results"><h2>Для личных сообщений</h2><p>Отправьте каждому только его строку.</p><div id="list"></div>
+<h2>Для настройки сервера</h2><p>Сохраните список в менеджере паролей. Вставьте его целиком в секрет <b>TEAM_CODES</b>. На GitHub этот список загружать нельзя.</p>
+<textarea id="all" rows="4" readonly aria-label="Все коды"></textarea><button id="copy">Скопировать список</button>
+<small>Коды начнут работать после сохранения секрета на сервере. Чтобы отозвать доступ одного человека, удалите его код из списка на сервере. При замене всего списка старые коды перестанут работать.</small></section>
+<p role="status" id="status"></p></main>
+<script>
+const byId=id=>document.getElementById(id);
+async function copyField(input){
+ input.focus();input.select();
+ try{await navigator.clipboard.writeText(input.value);byId('status').textContent='Скопировано'}catch{byId('status').textContent='Нажмите Ctrl+C, чтобы скопировать выделенный текст.'}
+}
+byId('make').onclick=()=>{
+ const n=Number(byId('n').value);
+ if(!Number.isInteger(n)||n<1||n>30){byId('status').textContent='Укажите число от 1 до 30.';return}
+ byId('make').disabled=true;byId('n').disabled=true;byId('results').hidden=false;
+ const codes=[];
+ for(let i=1;i<=n;i++){
+  const code='nen_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const row=document.createElement('div'),input=document.createElement('input'),button=document.createElement('button');
+  row.className='item';input.readOnly=true;input.value=code;input.setAttribute('aria-label','Код '+i);
+  button.textContent='Копировать №'+i;button.onclick=()=>copyField(input);row.append(input,button);byId('list').append(row);codes.push(code)
+ }
+ byId('all').value=codes.join(',');byId('status').textContent=''
+};
+byId('copy').onclick=()=>copyField(byId('all'));
+</script></body></html>

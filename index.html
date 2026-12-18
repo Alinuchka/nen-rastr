@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><title>Растр · НЭН</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+</head><body>
+<a href="./public/index.html" id="editor">Открыть редактор «Растр»</a>
+<script>
+// After deployment, set this to the public HTTPS address of the team Worker.
+// Leave empty to open the static editor without paid API calls.
+const teamAddress = "";
+location.replace(teamAddress || document.getElementById("editor").href);
+</script>
+</body></html>

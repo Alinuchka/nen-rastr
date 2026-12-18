@@ -1,0 +1,8 @@
+.dev.vars*
+.env*
+*.log
+.wrangler/
+node_modules/
+codes*.txt
+credentials*
+*.rastr.json

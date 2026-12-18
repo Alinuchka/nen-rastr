@@ -1,0 +1,16 @@
+name = "nen-rastr"
+main = "worker.mjs"
+compatibility_date = "2026-04-01"
+workers_dev = true
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[durable_objects.bindings]]
+name = "BUDGET"
+class_name = "TeamBudget"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TeamBudget"]
