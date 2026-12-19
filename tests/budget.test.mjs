@@ -314,3 +314,10 @@ test('Cancelling while the planner is working prevents paid submission',async()=
  assert.deepEqual(calls.map(r=>r.action),['ideas']);assert.deepEqual(panels,[]);
  assert.match(messages[0],/не потрачены/);
 });
+
+test('Keep the headline object in the actual layers when the model also proposes tangents',()=>{
+ const onTopic={scene:'Кеды на шее у мамы.',objects:['Мама с кедами на шее','Чистая школьная доска']};
+ const data={anchor:'кеды',ideas:[idea,onTopic]};
+ assert.deepEqual(parseIdeas(data,2,'Кто помнит про кеды?'),[onTopic]);
+ assert.deepEqual(parseIdeas(data,2,'Ранний подъём'),[idea,onTopic]);
+});
