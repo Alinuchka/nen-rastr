@@ -46,9 +46,17 @@ export async function planIdeas(ai,text,count){
   {role:'system',content:brief+' В каждом варианте ровно '+count+' вырезки. Формат {"anchor":"","ideas":[{"scene":"…","objects":'+JSON.stringify(Array(count).fill('…'))+'}]}.'},
   {role:'user',content:JSON.stringify({topic:text.trim()})}
  ];
- const result=await ai.run('@cf/google/gemma-4-26b-a4b-it',{
-  messages,temperature:0.83,max_tokens:1100,chat_template_kwargs:{enable_thinking:false},
-  response_format:{type:'json_object'}
- });
- return parseIdeas(result,count,text);
+ // Retry a transient inference failure or unusable JSON once, before any image request.
+ const attempt=async temperature=>{
+  const result=await ai.run('@cf/google/gemma-4-26b-a4b-it',{
+   messages,temperature,max_tokens:1250,chat_template_kwargs:{enable_thinking:false},
+   response_format:{type:'json_object'}
+  });
+  return parseIdeas(result,count,text);
+ };
+ try{return await attempt(0.83)}
+ catch(e){
+  if([401,403,429].includes(e?.status)||/quota|rate limit|capacity exceeded/i.test(e?.message||''))throw e;
+  return attempt(0.62);
+ }
 }

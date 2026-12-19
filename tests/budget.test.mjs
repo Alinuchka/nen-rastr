@@ -321,3 +321,14 @@ test('Keep the headline object in the actual layers when the model also proposes
  assert.deepEqual(parseIdeas(data,2,'Кто помнит про кеды?'),[onTopic]);
  assert.deepEqual(parseIdeas(data,2,'Ранний подъём'),[idea,onTopic]);
 });
+test('Retry only the free planning step once after a malformed preview, and respect quota errors',async t=>{
+ const {api,login,a,b,env,stats}=setup(t);
+ let calls=0;
+ env.AI={run:async()=>++calls===1?{response:'{'}:{ideas:[idea]}};
+ const body={text:'Семейный выходной',count:2};
+ assert.deepEqual(await (await api('ideas',body,await login(a))).json(),{ideas:[idea]});
+ assert.equal(calls,2);
+ env.AI.run=async()=>{calls++;throw Object.assign(Error('quota'),{status:429})};
+ assert.equal((await api('ideas',body,await login(b))).status,503);
+ assert.equal(calls,3);assert.equal(stats.payload,undefined);
+});
