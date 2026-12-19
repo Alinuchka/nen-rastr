@@ -3,6 +3,10 @@ import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {DatabaseSync} from 'node:sqlite';
 import worker,{TeamBudget,period} from '../worker.mjs';
+import {readFileSync} from 'node:fs';
+import {Script,runInNewContext} from 'node:vm';
+import {imageRequest} from '../request.mjs';
+import {parseIdeas} from '../ideas.mjs';
 
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
@@ -27,6 +31,7 @@ function setup(t){
   if(url.endsWith('/download'))return Response.json({data:{url:'https://img.freepik.com/sheet.png'}});
   if(url.includes('/creations/'))return Response.json({data:{status:'completed'}});
   const payload=JSON.parse(options.body);
+  stats.payload=payload;
   assert.equal(payload.count,1);assert.equal(payload.transparent_background,true);
   assert.equal(payload.webhook_url,undefined);
   if(url.endsWith('?dry_run=true'))return Response.json({data:{credits:stats.price,certainty:stats.certainty}});
@@ -202,4 +207,110 @@ test('Budget renews at midnight in Moscow',t=>{
  const {state}=setup(t);
  state.rows('INSERT INTO jobs VALUES(?,?,?,?,?,?)','old','old','2000-01',5000,null,0);
  assert.equal(state.balance().remaining,5000)
+});
+
+const idea={scene:'Вместо звонка ребёнок изо всех сил дует в трубу.',objects:['Малыш дует в трубу вправо','Взрослый прячется под подушкой']};
+test('Idea previews are private, rate limited and never call Magnific',async t=>{
+ const {api,login,a,env,stats,state}=setup(t),key=await login(a);
+ let calls=0;
+ env.AI={run:async(model,args)=>{
+  calls++;
+  assert.ok(!JSON.stringify(args).includes(a)&&!JSON.stringify(args).includes(env.MAGNIFIC_API_KEY));
+  assert.deepEqual(JSON.parse(args.messages[1].content),{topic:draft.text});
+  return {choices:[{message:{content:JSON.stringify({ideas:[idea,idea]})}}]}
+ }};
+ const topic={...draft,count:2};
+ assert.equal((await api('ideas',topic)).status,401);
+ assert.equal((await api('ideas',{...topic,count:1},key)).status,400);
+ assert.deepEqual(await (await api('ideas',topic,key)).json(),{ideas:[idea]});
+ assert.equal((await api('ideas',topic,key)).status,429);
+ assert.equal(calls,1);assert.equal(stats.payload,undefined);assert.equal(state.balance().remaining,5000);
+});
+test('Respect the chosen cutouts and keep billable parameters fixed',async t=>{
+ const {api,login,a,stats,job}=setup(t),key=await login(a);
+ const item={...job(),count:2,idea:{...idea,count:50,quality:'medium'}};
+ assert.equal((await api('generate',{...item,count:3},key)).status,400);
+ assert.equal((await api('generate',{...item,idea:{...idea,objects:[{},'a']}},key)).status,400);
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal(stats.paid,1);
+ assert.equal(stats.payload.resolution,'1.5k');assert.equal(stats.payload.aspect_ratio,'16:9');
+ for(const part of [idea.scene,...idea.objects])assert.ok(stats.payload.prompt.includes(part));
+ assert.ok(!stats.payload.prompt.includes(item.text));
+ assert.ok(imageRequest({...item,count:1}).prompt.includes(item.text));
+ assert.throws(()=>parseIdeas({ideas:[idea]},3));
+ assert.deepEqual(parseIdeas({response:JSON.stringify({ideas:[idea]})},2),[idea]);
+});
+test('A price change returns a new label without starting a job',async t=>{
+ const {api,login,a,stats,job}=setup(t),key=await login(a),item=job();
+ stats.price=31;
+ const r=await api('generate',item,key);
+ assert.equal(r.status,409);assert.equal((await r.json()).price,31);assert.equal(stats.paid,0);
+});
+
+const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const script=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+test('Editor compiles and its standalone prompt matches the server',()=>{
+ new Script(script);
+ assert.ok(script.includes(imageRequest.toString()));
+ assert.doesNotMatch(script,/Стоимость генерации|Перед запуском покажем цену|askTeam|api\('quote'/);
+});
+function editor(){
+ const nodes={},$=id=>nodes[id]??={lastChild:{},replaceChildren(){}};
+ $('quality').value='low';$('count').value='2';$('topic').value='Ранние подъёмы';
+ const calls=[],panels=[],messages=[],runs=[];
+ const state={connected:true,enabled:true,month:period(),remaining:5000,limit:5000};
+ const app={$,crypto,AbortController,DOMException,Blob,state,doc:{layers:[]},job:null,
+  el:()=>({}),active:()=>null,document:{querySelectorAll:()=>[]},btn:()=>({}),
+  notice:msg=>messages.push(msg),modal:title=>{panels.push(title);return {append(){}}},
+  FileReader:class{readAsDataURL(){this.result='image';this.onload()}},
+  inspectSheet:(...args)=>runs.push(args),trim:async()=>'',layer:()=>({}),limitSize(){},insert(){},
+  remember(){},swap(){},refresh(){},
+  fetch:async(url,{body,signal})=>{
+   const action=url.slice(5);calls.push({action,...JSON.parse(body)});
+   if(action==='ideas')return app.planner(signal);
+   if(action==='generate')return Response.json(state,{status:202});
+   if(action==='result')return new Response('png',{headers:{'content-type':'image/png'}});
+   throw Error(action);
+  },planner:()=>Response.json({ideas:[idea,{...idea,scene:'Второй образ'}]})
+ };
+ const part=(from,to)=>script.slice(script.indexOf(from),script.indexOf(to,script.indexOf(from)+1));
+ runInNewContext(part('let team=', 'async function checkTeam')+
+  'async function checkTeam(){}\n'+part('function startTeam','async function previewRecovered')+
+  part('async function generate(', 'function applyPlan(')+
+  "team=state;cost();this.change=cost;this.go=action=>generate(action,$('topic').value);",app);
+ return {app,calls,$,panels,messages,runs}
+}
+test('One click plans and creates once, even on a double click. Rechecking does not pay again',async()=>{
+ const {app,calls,$,panels,runs}=editor();
+ assert.match($('generate').lastChild.textContent,/25 кр/);
+ await Promise.all([app.go('scene'),app.go('scene')]);
+ assert.deepEqual(calls.map(r=>r.action),['ideas','generate','result']);
+ assert.deepEqual(calls[1].idea,idea);assert.equal(calls[1].price,25);
+ assert.equal(runs[0][4].scene,idea.scene);
+ await app.runTeam({id:calls[1].id,project:app.doc,action:'scene',payload:calls[1]},true);
+ assert.equal(calls.at(-1).action,'result');assert.equal(calls.length,4);assert.deepEqual(panels,[]);
+});
+test('Preview is free. Navigation, 2K, add, replace and resetting on a new topic work',async()=>{
+ const {app,calls,$,panels}=editor();
+ await $('think').onclick();$('nextIdea').onclick();
+ assert.deepEqual(calls.map(r=>r.action),['ideas']);
+ $('quality').value='medium';app.change();
+ assert.match($('replaceTeam').lastChild.textContent,/40 кр/);
+ await app.go('scene');
+ assert.equal(calls[1].idea.scene,'Второй образ');assert.equal(calls[1].price,40);
+ $('topic').value='Что делать с выходными';app.change();assert.equal($('choice').hidden,true);
+ const target={};app.doc.layers.push(target);app.active=()=>target;
+ for(const action of ['add','replace']){
+  await app.go(action);
+  assert.equal(calls.at(-2).count,1);assert.equal(calls.at(-2).idea,undefined)
+ }
+ assert.deepEqual(calls.map(r=>r.action),['ideas','generate','result','generate','result','generate','result']);
+ assert.deepEqual(panels,[]);
+});
+test('Cancelling while the planner is working prevents paid submission',async()=>{
+ const {app,calls,$,panels,messages}=editor();
+ app.planner=signal=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)));
+ const work=app.go('scene');$('cancel').onclick();await work;
+ assert.deepEqual(calls.map(r=>r.action),['ideas']);assert.deepEqual(panels,[]);
+ assert.match(messages[0],/не потрачены/);
 });

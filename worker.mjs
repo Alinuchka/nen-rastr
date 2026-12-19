@@ -1,4 +1,5 @@
 import {imageRequest} from './request.mjs';
+import {planIdeas} from './ideas.mjs';
 
 export const LIMIT = 5000;
 export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
@@ -155,6 +156,7 @@ export class TeamBudget {
   this.rows('CREATE TABLE IF NOT EXISTS attempts (ip TEXT PRIMARY KEY, count INTEGER, expires INTEGER)');
   this.rows('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, member TEXT, month TEXT, price INTEGER, remote TEXT, created INTEGER)');
   this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
+  this.rows('CREATE TABLE IF NOT EXISTS ideas_usage (member TEXT PRIMARY KEY, attempts INTEGER, started INTEGER, last INTEGER)');
  }
  balance(){
   const month=period();
@@ -214,6 +216,16 @@ export class TeamBudget {
   }
   if(path==='/api/status')return send(this.memberState(member));
   const {id,text,count,quality}=input;
+  if(path==='/api/ideas'){
+   if(typeof text!=='string'||!text.trim()||text.length>1600||![2,3].includes(count))return error('Проверьте тему и число объектов.');
+   // Keep only counters. No headlines, concepts, account keys or image requests.
+   this.rows('DELETE FROM ideas_usage WHERE started<=?',now-3600000);
+   const usage=this.one('SELECT attempts,last FROM ideas_usage WHERE member=?',member);
+   if(usage?.attempts>=40||usage?.last>now-3000)return error('Дайте редактору немного времени и попробуйте ещё раз.',429);
+   this.rows('INSERT INTO ideas_usage VALUES(?,1,?,?) ON CONFLICT(member) DO UPDATE SET attempts=attempts+1,last=excluded.last',member,now,now);
+   try{return send({ideas:await planIdeas(this.env.AI,text,count)})}
+   catch{return error('Сейчас не получилось подобрать образы. Попробуйте ещё раз чуть позже.',503)}
+  }
   if(path==='/api/result'){
    const job=typeof id==='string'&&uuid.test(id)&&this.one('SELECT remote FROM jobs WHERE id=? AND member=?',id,member);
    if(!job)return error('Запрос не найден.',404);
@@ -223,7 +235,7 @@ export class TeamBudget {
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
   let payload;
-  try{payload=imageRequest({text,count,quality})}catch{return error('Проверьте описание и формат.') }
+  try{payload=imageRequest({text,count,quality,idea:input.idea})}catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
@@ -233,7 +245,9 @@ export class TeamBudget {
   if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
   if(path==='/api/quote')return send({...this.memberState(member),price:amount});
-  if(typeof id!=='string'||!uuid.test(id)||input.price!==amount||input.month!==period())return error('Цена или месяц изменились. Запросите стоимость заново.',409);
+  if(typeof id!=='string'||!uuid.test(id))return error('Проверьте номер запроса.',409);
+  if(input.price!==amount||input.month!==period())return send({...this.memberState(member),price:amount,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
+  if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
   if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
   // Never resend an uncertain paid request, even on an upstream timeout.
   const response=await this.api(model,payload);
