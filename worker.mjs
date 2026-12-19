@@ -156,6 +156,7 @@ export class TeamBudget {
   this.rows('CREATE TABLE IF NOT EXISTS attempts (ip TEXT PRIMARY KEY, count INTEGER, expires INTEGER)');
   this.rows('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, member TEXT, month TEXT, price INTEGER, remote TEXT, created INTEGER)');
   this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
+  this.rows('CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, elements INTEGER)');
   this.rows('CREATE TABLE IF NOT EXISTS ideas_usage (member TEXT PRIMARY KEY, attempts INTEGER, started INTEGER, last INTEGER)');
  }
  balance(){
@@ -166,7 +167,8 @@ export class TeamBudget {
  memberState(member){
   // An opaque local job ID can only be used with the same active team code.
   const latest=this.one('SELECT id FROM jobs WHERE member=? AND remote IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1',member);
-  return {...this.balance(),latestId:latest?.id||null};
+  const scene=latest&&this.one('SELECT elements FROM scenes WHERE id=?',latest.id);
+  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0};
  }
  // A single SQLite statement in one team object decides both concurrency and retries.
  reserve(id,member,price){
@@ -198,6 +200,7 @@ export class TeamBudget {
    this.rows('DELETE FROM attempts WHERE expires<=?',now);
    this.rows('DELETE FROM sessions WHERE expires<=?',now);
    this.rows('DELETE FROM jobs WHERE created<?',now-93*86400000);
+   this.rows('DELETE FROM scenes WHERE id NOT IN (SELECT id FROM jobs)');
    if(this.one('SELECT count FROM attempts WHERE ip=?',ip)?.count>=10)return error('Слишком много попыток. Повторите через 10 минут.',429);
    if(!allowed.includes(member)){
     this.rows('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1',ip,now+600000);
@@ -235,7 +238,7 @@ export class TeamBudget {
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
   let payload;
-  try{payload=imageRequest({text,count,quality,idea:input.idea})}catch{return error('Проверьте описание и формат.') }
+  try{payload=imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect})}catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
@@ -262,7 +265,8 @@ export class TeamBudget {
   const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
-  return send({...this.balance(),id,latestId:id},202);
+  if(count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
+  return send({...this.balance(),id,latestId:id,sceneCount:count>1?count:0},202);
  }
  async checkAccount(){
   // Distinguish invalid credentials from a model-specific failure. Discard account data.

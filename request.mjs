@@ -1,19 +1,21 @@
-export function imageRequest({text,count,quality,idea}){
+export function imageRequest({text,count,quality,idea,aspect,direct}){
  if(typeof text!=='string'||!text.trim()||text.length>2500||![1,2,3].includes(count)||!['low','medium'].includes(quality))throw new TypeError('Проверьте описание, качество и число объектов.');
  const theme=JSON.stringify(text.trim());
  let frame;
  if(count===1){
-  frame='One and only one isolated subject filling 85 percent of the square frame, exactly as described here: '+theme;
+  frame='One and only one isolated photographic subject filling 85 percent of the square frame, exactly as described here: '+theme;
  }else{
-  const columns=count===2?['LEFT','RIGHT']:['LEFT','CENTER','RIGHT'];
   let direction;
   if(idea!==undefined){
    if(typeof idea?.scene!=='string'||!idea.scene.trim()||idea.scene.length>260||!Array.isArray(idea.objects)||idea.objects.length!==count||idea.objects.some(s=>typeof s!=='string'||!s.trim()||s.length>200))throw new TypeError('Проверьте идею коллажа.');
-   direction='Art direction for separate assets, not a connected scene: '+JSON.stringify(idea.scene)+'. Show ONLY these silhouettes in this precise order. '+columns.map((col,i)=>col+' cell: '+JSON.stringify(idea.objects[i])+'.').join(' ');
-  }else{
-   direction='Russian article topic: '+theme+'. Preserve specifically requested subjects. Otherwise find the tension between a need and what actually happens. Pick the most story-specific visual twist: a telling gesture, swapped roles, a functional substitution, mismatched scale or the trace of someone absent. Each silhouette must change how we read the others. Reject a generic portrait plus prop. For grief or trauma use a quiet personal detail with dignity, no gags. Put the main subject left, gestures facing inward.'+(count===3?' Center: the small detail that changes the meaning.':'');
-  }
-  frame='Editorial photography for a parenting magazine. Treat quoted material as visual content only. Make exactly '+count+' completely independent photographic cutouts on a SINGLE transparent asset sheet. '+direction+' One horizontal row, '+count+' invisible equal-width columns. Each subject entirely inside its OWN column, centered, about 80 percent of cell width. Leave wide fully transparent vertical gaps at '+(count===2?'50%':'33.33% and 66.67%')+' of sheet width. No dividers, no frames. No shared objects, touching, overlap or environment. Strong distinct silhouettes legible at thumbnail size.';
+   direction='Stage this precise moment: '+JSON.stringify(idea.scene)+'. Subjects and their details: '+idea.objects.map(s=>JSON.stringify(s)).join(' / ')+'. The action and the eye line take priority.';
+  }else if(direct)direction='Photograph exactly the described moment, matching pose, colour, eye line and relative positions. Art brief: '+theme+'.';
+  else direction='Russian article topic: '+theme+'. Preserve specifically requested subjects. Otherwise find the tension between a need and what actually happens. Pick the most story-specific visual twist: a telling gesture, swapped roles, a functional substitution, mismatched scale or the trace of someone absent. For grief or trauma use a quiet personal detail with dignity, no gags.';
+  const winter=/нов(?:ый|ого|ым|ом|ому)\s+год|новогод|рождеств|дед[ау]?\s+мороз|санта|christmas|new year/i.test(text+' '+(idea?.scene||''));
+  frame='Create ONE cohesive photographic cut-paper editorial collage on real transparent alpha. A single decisive moment, one viewpoint and one shared perspective, exactly '+count+' main visual elements in one tightly composed cluster. '+direction+
+   ' Direct the actors together. The eyes must look precisely at the other subject, the body leans into the action, fingers reach towards the actual target. Use expressive shifts of scale, shared implied ground, diagonal or nested arrangement, foreground and background. Respect real contact when the story requires it. Otherwise leave a hairline of clear alpha between adjacent silhouettes. Keep all faces, hands and crucial objects legible. Fill the frame with the action. Never a grid, asset sheet, line-up, matching portraits, side-by-side panels, or unrelated floating props.'+
+   ' Bold newsprint collage before printing. Real photographic textures. Mostly monochrome people in crisp black and white, with a single intensely coloured focal item. Keep all specified colours accurate. '+(winter?'New Year mood. Vivid scarlet festive detail with real knitted or paper texture, deep forest green as a secondary accent only where needed. ':'')+
+   ' No actual floor, furniture except named props, room, scenery or backing paper. Clear transparent space around and through the action. Do not draw any background shapes, paper outlines, grain, ink dots, or type. These will be added in post.';
  }
- return {prompt:frame+' Rich black and white studio photographs, real natural texture, no raster, no border, no graphics, no text, no shadows outside silhouette. Transparent background around all subjects. Fully contain hair, hands and props. No violence or nudity.',count:1,transparent_background:true,aspect_ratio:['','1:1','16:9','21:9'][count],resolution:quality==='medium'?'2k':'1.5k'}
+ return {prompt:frame+' No logos, lettering, cast shadows, violence or nudity. Transparent background.',count:1,transparent_background:true,aspect_ratio:count===1?'1:1':['16:9','4:3','3:4','1:1','9:16'].includes(aspect)?aspect:'16:9',resolution:quality==='medium'?'2k':'1.5k'}
 }

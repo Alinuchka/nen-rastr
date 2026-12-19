@@ -263,7 +263,7 @@ function editor(){
   el:()=>({}),active:()=>null,document:{querySelectorAll:()=>[]},btn:()=>({}),
   notice:msg=>messages.push(msg),modal:title=>{panels.push(title);return {append(){}}},
   FileReader:class{readAsDataURL(){this.result='image';this.onload()}},
-  inspectSheet:(...args)=>runs.push(args),trim:async()=>'',layer:()=>({}),limitSize(){},insert(){},
+  sceneAspect:()=> '16:9',composeScene:(...args)=>runs.push(args),trim:async()=>'',layer:()=>({}),limitSize(){},insert(){},
   remember(){},swap(){},refresh(){},
   fetch:async(url,{body,signal})=>{
    const action=url.slice(5);calls.push({action,...JSON.parse(body)});
@@ -286,7 +286,7 @@ test('One click plans and creates once, even on a double click. Rechecking does 
  await Promise.all([app.go('scene'),app.go('scene')]);
  assert.deepEqual(calls.map(r=>r.action),['ideas','generate','result']);
  assert.deepEqual(calls[1].idea,idea);assert.equal(calls[1].price,25);
- assert.equal(runs[0][4].scene,idea.scene);
+ assert.equal(runs[0][3].scene,idea.scene);
  await app.runTeam({id:calls[1].id,project:app.doc,action:'scene',payload:calls[1]},true);
  assert.equal(calls.at(-1).action,'result');assert.equal(calls.length,4);assert.deepEqual(panels,[]);
 });
@@ -331,4 +331,64 @@ test('Retry only the free planning step once after a malformed preview, and resp
  env.AI.run=async()=>{calls++;throw Object.assign(Error('quota'),{status:429})};
  assert.equal((await api('ideas',body,await login(b))).status,503);
  assert.equal(calls,3);assert.equal(stats.payload,undefined);
+});
+
+test('Direct scene mode skips planning and submits the actual description only once',async()=>{
+ const {app,calls,$}=editor();
+ $('ownScene').checked=true;
+ await app.go('scene');
+ assert.deepEqual(calls.map(c=>c.action),['generate','result']);
+ assert.equal(calls[0].direct,true);
+ const payload=imageRequest({...calls[0],aspect:'9:16'});
+ assert.equal(payload.aspect_ratio,'9:16');
+ assert.match(payload.prompt,/Ранние подъёмы/);
+ assert.doesNotMatch(payload.prompt,/LEFT cell|invisible equal-width|transparent vertical gaps/);
+});
+function engine(){
+ const env={doc:{w:1200,h:630},clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),rad:x=>x*Math.PI/180};
+ runInNewContext(script.slice(script.indexOf('function motif('),script.indexOf('function planSheet(')),env);
+ return env;
+}
+function patchPixels(p,w,left,top,width,height,r,g,b){
+ for(let y=top;y<top+height;y++)for(let x=left;x<left+width;x++)p.set([r,g,b,255],4*(y*w+x));
+}
+test('Two silhouettes above each other keep their scale, offsets and overlapping X ranges',()=>{
+ const {segmentScene,sceneFrame}=engine(),p=new Uint8ClampedArray(100*100*4);
+ patchPixels(p,100,10,5,80,40,120,120,120);patchPixels(p,100,20,60,40,20,240,40,40);
+ const {boxes,labels}=segmentScene(p,100,100,2);
+ assert.equal(boxes.length,2);
+ assert.equal(labels.filter(x=>x).length,4000);
+ const [a,b]=sceneFrame(1200,630,boxes);
+ assert.equal(a.h/b.h,2);assert.ok(b.y>a.y&&b.x<a.x);
+ assert.ok(Math.abs((b.y-a.y)/a.h-45/40)<.00001);
+});
+test('Touching red prop separates from a monochrome hand with no double allocation',()=>{
+ const {segmentScene}=engine(),p=new Uint8ClampedArray(100*100*4);
+ patchPixels(p,100,10,10,40,60,80,80,80);patchPixels(p,100,50,45,33,22,222,22,24);
+ const {boxes,labels}=segmentScene(p,100,100,2);
+ assert.equal(boxes.length,2);assert.equal(boxes[1].pixels,33*22);
+ assert.equal(labels.filter(x=>x).length,40*60+33*22);
+ assert.equal(boxes[0].x1,49);assert.equal(boxes[1].x0,50);
+});
+test('An inseparable pose stays intact, and a flat white matte can be removed',()=>{
+ const {segmentScene}=engine(),p=new Uint8ClampedArray(40000);
+ p.fill(255);patchPixels(p,100,20,20,60,60,52,52,52);
+ const {boxes,labels}=segmentScene(p,100,100,3);
+ assert.equal(boxes.length,1);assert.equal(labels[0],0);assert.equal(boxes[0].pixels,3600)
+});
+test('Seasonal and sensitive treatments differ, and a manual cut respects rotation and flip',()=>{
+ const {artDirection,placeCut}=engine(),focus={x:.62,y:.7};
+ const holiday=artDirection('Новый год',0,focus,1200,630),quiet=artDirection('Смерть близкого',0,focus,1200,630);
+ assert.notEqual(holiday.bg,quiet.bg);
+ assert.ok(holiday.shapes.some(s=>s.motif==='snow'));assert.ok(!quiet.shapes.some(s=>s.motif==='snow'));
+ const cut=placeCut({x:.5,y:.5,h:.8,angle:90,flip:true},{x0:0,y0:0,x1:49,y1:99},100,100);
+ assert.ok(Math.abs(cut.y-.7)<1e-8);assert.ok(Math.abs(cut.x-.5)<1e-8)
+});
+test('Recovery distinguishes a composed scene from an old sheet or a standalone cutout',async t=>{
+ const {api,job,login,a,state}=setup(t),cookie=await login(a),item=job();
+ assert.equal((await api('generate',item,cookie)).status,202);
+ assert.equal((await (await api('status',{},cookie)).json()).sceneCount,3);
+ state.rows('DELETE FROM scenes');
+ assert.equal((await (await api('status',{},cookie)).json()).sceneCount,0);
+ assert.equal((await (await api('generate',{...job(),count:1},cookie)).json()).sceneCount,0)
 });
