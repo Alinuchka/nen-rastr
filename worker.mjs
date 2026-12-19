@@ -60,6 +60,61 @@ const codePattern=/^nen_[A-Za-z0-9_-]{24,64}$/;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const safeId=/^[\w-]{1,80}$/;
 const sessionCookie=(v,ttl)=>({'Set-Cookie':cookie+'='+v+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='+ttl});
+const maxBytes=18000000;
+const mediaTypes=new Set(['image/png','image/webp']);
+const mimeOf=file=>(file.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+const redirectStatus=new Set([301,302,303,307,308]);
+function mediaUrl(value,base){
+ if(typeof value!=='string'||!value.trim())return null;
+ let u;
+ try{u=new URL(value,base)}catch{return null}
+ if(u.protocol!=='https:'||u.port||u.username||u.password)return null;
+ // Only the specific Magnific image CDN, never arbitrary cdnpk.net tenants.
+ return u.hostname==='pikaso.cdnpk.net'||/(^|\.)(magnific\.com|freepik\.com|freepik\.es|freepikcdn\.com|pikaso\.me|magnific\.ai)$/i.test(u.hostname)?u:null;
+}
+function fileLink(d){
+ if(typeof d==='string')return d;
+ if(Array.isArray(d))return fileLink(d[0]);
+ if(!d||typeof d!=='object')return null;
+ return d.download_url||d.original_url||d.url||fileLink(d.file)||fileLink(d.files)||fileLink(d.original);
+}
+async function mediaFetch(target){
+ // Each request, including redirects, is made without API headers or cookies.
+ for(let hops=0;target&&hops<=3;hops++){
+  const file=await fetch(target.href,{redirect:'manual',signal:AbortSignal.timeout(25000)});
+  if(!redirectStatus.has(file.status))return file;
+  await file.body?.cancel();
+  target=mediaUrl(file.headers.get('location'),target);
+ }
+ return null;
+}
+async function imageResponse(file){
+ if(!file?.ok||!file.body)return error('Не удалось получить файл. Нажмите «Проверить результат» без новой оплаты.',502);
+ let mime=mimeOf(file);
+ if(!mediaTypes.has(mime)&&mime!=='application/octet-stream'&&mime!=='binary/octet-stream'&&mime!==''){
+  await file.body.cancel();
+  return error('Ожидался файл PNG или WebP. Проверьте формат результата в Magnific.',502);
+ }
+ if(Number(file.headers.get('content-length'))>maxBytes){await file.body.cancel();return error('Размер файла превышает 18 МБ.',502)}
+ const reader=file.body.getReader(),chunks=[];
+ let bytes=0;
+ for(;;){
+  const {done,value}=await reader.read();
+  if(done)break;
+  bytes+=value.byteLength;
+  if(bytes>maxBytes){await reader.cancel();return error('Размер файла превышает 18 МБ.',502)}
+  chunks.push(value);
+ }
+ if(!bytes)return error('Файл пока пуст. Проверьте результат ещё раз.',502);
+ const blob=new Blob(chunks);
+ if(!mediaTypes.has(mime)){
+  const h=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+  if([137,80,78,71,13,10,26,10].every((v,i)=>h[i]===v))mime='image/png';
+  else if(String.fromCharCode(...h.slice(0,4),...h.slice(8,12))==='RIFFWEBP')mime='image/webp';
+  else return error('Сервис вернул файл в неизвестном формате.',502);
+ }
+ return new Response(blob,{headers:{...headers,'Content-Type':mime}});
+}
 function config(env){
  const codes=(env.TEAM_CODES||'').split(/[,\s]+/).filter(Boolean);
  return env.MAGNIFIC_API_KEY && codes.length>0 && codes.every(c=>codePattern.test(c)&&c!==env.MAGNIFIC_API_KEY) ? codes : [];
@@ -106,6 +161,11 @@ export class TeamBudget {
   const used=this.one('SELECT COALESCE(SUM(price),0) AS used FROM jobs WHERE month=?',month).used;
   return {enabled:true,connected:true,month,limit:LIMIT,remaining:LIMIT-used};
  }
+ memberState(member){
+  // An opaque local job ID can only be used with the same active team code.
+  const latest=this.one('SELECT id FROM jobs WHERE member=? AND remote IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1',member);
+  return {...this.balance(),latestId:latest?.id||null};
+ }
  // A single SQLite statement in one team object decides both concurrency and retries.
  reserve(id,member,price){
   const month=period();
@@ -145,20 +205,21 @@ export class TeamBudget {
    const hash=await digest(raw);
    this.rows('DELETE FROM sessions WHERE token=?',key);
    this.rows('INSERT INTO sessions VALUES(?,?,?)',hash,member,now+43200000);
-   return send(this.balance(),200,sessionCookie(raw,43200));
+   return send(this.memberState(member),200,sessionCookie(raw,43200));
   }
   const member=this.one('SELECT member FROM sessions WHERE token=? AND expires>?',key,now)?.member;
   if(!member||!allowed.includes(member)){
    if(path==='/api/status')return send({enabled:true,connected:false});
    return error('Введите код НЭН заново.',401);
   }
-  if(path==='/api/status')return send(this.balance());
+  if(path==='/api/status')return send(this.memberState(member));
   const {id,text,count,quality}=input;
   if(path==='/api/result'){
    const job=typeof id==='string'&&uuid.test(id)&&this.one('SELECT remote FROM jobs WHERE id=? AND member=?',id,member);
    if(!job)return error('Запрос не найден.',404);
    if(!job.remote)return error('Генерация пока не подтверждена. Проверьте историю Magnific.',409);
-   return this.result(job.remote);
+   try{return await this.result(job.remote)}
+   catch{return error('Не удалось загрузить готовое изображение. Проверьте результат ещё раз без новой оплаты.',502)}
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
   let payload;
@@ -171,7 +232,7 @@ export class TeamBudget {
   const price=(await quote.json()).data;
   if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
-  if(path==='/api/quote')return send({...this.balance(),price:amount});
+  if(path==='/api/quote')return send({...this.memberState(member),price:amount});
   if(typeof id!=='string'||!uuid.test(id)||input.price!==amount||input.month!==period())return error('Цена или месяц изменились. Запросите стоимость заново.',409);
   if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
   // Never resend an uncertain paid request, even on an upstream timeout.
@@ -187,7 +248,7 @@ export class TeamBudget {
   const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
-  return send({...this.balance(),id},202);
+  return send({...this.balance(),id,latestId:id},202);
  }
  async checkAccount(){
   // Distinguish invalid credentials from a model-specific failure. Discard account data.
@@ -212,23 +273,23 @@ export class TeamBudget {
   const data=(await r.json()).data;
   if(['queued','processing','pending','in_progress'].includes(data?.status))return send({pending:true},202);
   if(data?.status!=='completed')return error('Генерация не завершилась. Проверьте историю в Magnific.',502);
-  let file=await this.api(path+'/download');
-  if(!(file.headers.get('content-type')||'').startsWith('image/')){
-   let url=file.headers.get('location');
-   if(!url&&file.ok){
-    const d=(await file.json()).data;
-    url=typeof d==='string'?d:d?.download_url||d?.url||d?.original_url;
-   }
-   if(!url&&file.ok)url=data.url;
-   if(!url)return error('Скачайте результат из Magnific и загрузите лист вручную.',502);
-   const target=new URL(url);
-   if(target.protocol!=='https:'||target.username||target.password||target.port||!/(^|\.)(magnific\.com|freepik\.com|freepik\.es|freepikcdn\.com|pikaso\.me|magnific\.ai)$/i.test(target.hostname))return error('Загрузите файл из истории Magnific вручную.',502);
-   // No API headers, cookies or automatic redirects on media requests.
-   file=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(25000)});
+  const file=await this.api(path+'/download');
+  if(file.ok&&(mediaTypes.has(mimeOf(file))||mimeOf(file).endsWith('octet-stream')))return imageResponse(file);
+  let link;
+  if(redirectStatus.has(file.status))link=file.headers.get('location');
+  else if(file.ok){
+   const payload=await file.json().catch(()=>null);
+   link=fileLink(payload?.data??payload);
+  }else if(![404,405,406].includes(file.status)){
+   return error('Magnific не выдал файл ('+file.status+'). Проверьте результат позже без новой оплаты.',502);
   }
-  const mime=(file.headers.get('content-type')||'').split(';')[0];
-  if(!file.ok||!['image/png','image/webp'].includes(mime)||Number(file.headers.get('content-length'))>18000000)
-   return error('Нужен прозрачный PNG или WebP до 18 МБ. Проверьте результат в Magnific.',502);
-  return new Response(file.body,{headers:{...headers,'Content-Type':mime}});
+  const urls=[...new Set([link,fileLink(data)].filter(Boolean))].map(s=>mediaUrl(s)).filter(Boolean);
+  if(!urls.length)return error('Magnific не выдал ссылку на изображение с поддерживаемого адреса. Повторите проверку результата.',502);
+  for(const url of urls){
+   const media=await mediaFetch(url);
+   if(media?.ok)return imageResponse(media);
+   await media?.body?.cancel();
+  }
+  return error('Не удалось получить изображение по ссылке Magnific. Повторите проверку результата.',502);
  }
 }

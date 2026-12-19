@@ -436,10 +436,12 @@ function cost(){
  setText($('replaceTeam'),live?'Заменить по описанию':'Промпт для замены');
  $('sign').hidden=!team.enabled;
  $('sign').textContent=live?'Выйти':'Войти по коду НЭН';
- $('cost').textContent=live?'Осталось '+number(team.remaining)+' из '+number(team.limit)+' кр.':'Генерация на сайте Magnific';
- $('cost').title=live?'Общий остаток команды в Растре. Обновится 1-го числа в 00:00 по Москве.':'';
+ $('cost').textContent=live?'Лимит Растра · '+number(team.remaining)+' из '+number(team.limit)+' кр.':'Генерация на сайте Magnific';
+ $('cost').title=live?'Остаток месячного лимита команды. Обновится 1-го числа в 00:00 по Москве. Баланс аккаунта Magnific учитывается отдельно.':'';
  $('manual').hidden=!live;
- $('retry').hidden=!(live&&lastRequest);
+ $('retry').hidden=!(live&&(lastRequest||team.latestId));
+ $('retry').textContent=lastRequest?'Проверить результат':'Открыть последний результат';
+ $('retry').title='Загрузить без повторной оплаты по вашему коду НЭН';
 }
 async function api(action,data={},signal){
  const res=await fetch('/api/'+action,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
@@ -477,7 +479,11 @@ $('sign').onclick=async()=>{
  input.focus()
 };
 $('manual').onclick=()=>{const t=$('topic').value.trim();if(t)manual('scene',t);else notice('Напишите тему статьи')};
-$('retry').onclick=()=>lastRequest&&runTeam(lastRequest,true);
+$('retry').onclick=()=>{
+ if(job||!team.connected)return;
+ if(lastRequest)return runTeam(lastRequest,true);
+ if(team.latestId)return runTeam({id:team.latestId,action:'recover',project:doc,payload:{}},true);
+};
 function askTeam(action,text){
  const count=action==='scene'?+$('count').value:1;
  const info=modal('Стоимость генерации'),desc=el('p','','Запрашиваем цену в Magnific…'),confirm=el('button','blue full','Проверяем цену…');
@@ -501,8 +507,8 @@ async function runTeam(ctx,resume){
  const {action,payload,id,target,price,month}=ctx,{text,count}=payload;
  const control=new AbortController();job=control;
  const signal=control.signal;
- $('stage').textContent='Создаём вырезки в Magnific';
- $('detail').textContent='Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
+ $('stage').textContent=resume?'Загружаем результат из Magnific':'Создаём вырезки в Magnific';
+ $('detail').textContent=resume?'Повторная загрузка не расходует кредиты.':'Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
  $('cancel').textContent='Не ждать';
  $('cancel').onclick=()=>control.abort();
  for(const node of document.querySelectorAll('header,aside,.toolrow,.bottom'))node.inert=true;
@@ -525,7 +531,8 @@ async function runTeam(ctx,resume){
    const dest=doc.layers.indexOf(target);
    try{
     if(ctx.project!==doc||action==='replace'&&dest<0)throw Error('Проект изменился. Скачайте результат и загрузите его в нужный макет.');
-    if(action==='scene')await inspectSheet(src,count,text,true);
+    if(action==='recover')await previewRecovered(src,img);
+    else if(action==='scene')await inspectSheet(src,count,text,true);
     else{
      const part=await trim(src,true);
      if(action==='replace'){remember();swap(dest,part,text,'Новая вырезка');refresh()}
@@ -536,12 +543,34 @@ async function runTeam(ctx,resume){
   }
   notice('Лист ещё готовится. Нажмите «Проверить результат», чтобы продолжить без новой оплаты.')
  }catch(e){
-  notice(signal.aborted?'Ожидание остановлено. Можно проверить результат без повторной оплаты.':e.message)
+  if(signal.aborted)notice('Ожидание остановлено. Можно проверить результат без повторной оплаты.');
+  else if(team.connected&&(resume||lastRequest)){
+   const panel=modal('Результат пока не загрузился');
+   panel.append(el('p','',e.message),btn('Проверить результат',null,'blue full',()=>{$('modal').close();$('retry').click()}),el('small','sub','Повторная проверка не тратит кредиты. Новый запуск оплачивается отдельно.'));
+  }else notice(e.message)
  }finally{
   job=null;$('busy').hidden=true;
   for(const node of document.querySelectorAll('header,aside,.toolrow,.bottom'))node.inert=false;
   cost();checkTeam()
  }
+}
+
+// Existing jobs have no stored prompts or layer references. Use the same
+// aspect ratios as imageRequest and always preview before modifying a draft.
+async function previewRecovered(src,img){
+ const im=await decode(src),ratio=im.width/im.height;
+ if(ratio>1.35){
+  const topic=$('topic').value.trim();
+  return inspectSheet(src,ratio>2.05?3:2,topic&&topic!==$('topic').defaultValue?topic:'Коллаж из Magnific',false);
+ }
+ const panel=modal('Последняя вырезка'),view=el('img');
+ view.src=src;view.alt='Готовая вырезка Magnific';view.style.cssText='max-width:100%;max-height:40vh;display:block;margin:auto';
+ panel.append(view,btn('Добавить новым слоем',null,'blue full',async()=>{
+  if(doc.layers.length>=24)return notice('Максимум 24 слоя');
+  const part=await trim(src);
+  const item=layer({name:'Вырезка из Magnific',src:part,h:.5},true);
+  limitSize(item);insert(item);$('modal').close();
+ }),btn('Скачать исходник','down','outline full',()=>save(img,img.type==='image/png'?'-cutout.png':'-cutout.webp')));
 }
 
 $('count').onchange=$('quality').onchange=cost;

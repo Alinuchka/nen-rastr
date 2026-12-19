@@ -76,6 +76,65 @@ test('A 40-credit sheet, duplicate prevention, private result and free recheck',
  for(let i=0;i<2;i++)assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
  assert.equal(stats.paid,1);
 });
+test('Restore the last paid sheet after signing back in, only with the original code',async t=>{
+ const {api,login,a,b,stats,job}=setup(t),key=await login(a),item=job();
+ assert.equal((await api('generate',item,key)).status,202);
+ await api('logout',{},key);
+ const again=await login(a),other=await login(b);
+ assert.equal((await (await api('status',{},other)).json()).latestId,null);
+ assert.equal((await api('result',item,other)).status,404);
+ const snapshot=await (await api('status',{},again)).json();
+ assert.equal(snapshot.latestId,item.id);
+ assert.equal(snapshot.remaining,4975);
+ assert.equal((await (await api('quote',item,again)).json()).latestId,item.id);
+ assert.equal((await api('result',{id:snapshot.latestId},again)).status,200);
+ assert.equal(stats.paid,1);
+});
+test('Magnific CDN and updated file links work without forwarding private headers',async t=>{
+ const {api,login,a,job,env}=setup(t),key=await login(a),item=job();
+ await api('generate',item,key);
+ const target='https://pikaso.cdnpk.net/private/production/test.png?token=abcdef';
+ const png=Uint8Array.of(137,80,78,71,13,10,26,10,1,2);
+ let calls=0;
+ for(const kind of ['json','redirect','metadata','nested','binary','reissue']){
+  globalThis.fetch=async (url,options)=>{
+   if(url.startsWith('https://api.magnific.com/v2/creations/')){
+    assert.equal(options.headers['x-magnific-api-key'],env.MAGNIFIC_API_KEY);
+    if(!url.endsWith('/download'))return Response.json({data:{status:'completed',url:target}});
+    if(kind==='redirect')return new Response(null,{status:302,headers:{Location:target}});
+    if(kind==='metadata')return Response.json({data:{}});
+    if(kind==='nested')return Response.json({data:{files:[{url:target}]}});
+    if(kind==='reissue')return Response.json({data:{url:target+'0'}});
+    return Response.json({data:{download_url:target}});
+   }
+   if(options.headers||options.redirect!=='manual')throw Error('unsafe request');
+   if(kind==='reissue'&&url===target+'0')return new Response(null,{status:403});
+   assert.equal(url,target);calls++;
+   return new Response(png,{headers:{'content-type':kind==='binary'?'application/octet-stream':'image/png'}});
+  };
+  const file=await api('result',item,key);
+  assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'image/png');
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()),png);
+ }
+ assert.equal(calls,6);
+});
+test('An external or non-HTTPS file or redirect is not followed; oversized files are rejected',async t=>{
+ const {api,login,a,job}=setup(t),key=await login(a),item=job();
+ await api('generate',item,key);
+ const start='https://pikaso.cdnpk.net/public/test';
+ for(const target of ['http://pikaso.cdnpk.net/file','https://other.cdnpk.net/file','https://pikaso.cdnpk.net.example.org/file','https://user@pikaso.cdnpk.net/file','https://pikaso.cdnpk.net:9443/file','https://example.com','oversized']){
+  const calls=[];
+  globalThis.fetch=async (url,options)=>{
+   if(url.endsWith('/download'))return Response.json({data:{url:start}});
+   if(url.startsWith('https://api.magnific.com/v2/creations/'))return Response.json({data:{status:'completed'}});
+   calls.push(url);
+   if(target==='oversized')return new Response('png',{headers:{'content-type':'image/png','content-length':'18000001'}});
+   return new Response(null,{status:302,headers:{Location:target}});
+  };
+  assert.equal((await api('result',item,key)).status,502);
+  assert.deepEqual(calls,[start]);
+ }
+});
 test('Changed prices, unpriced jobs, wrong month and invalid parameters do not spend',async t=>{
  const {api,login,a,stats,job}=setup(t),key=await login(a);
  for(const body of [{...job(),price:1},{...job(),count:8},{...job(),month:'2001-02'},{...job(),quality:'ultra'}])
