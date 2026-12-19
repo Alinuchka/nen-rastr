@@ -8,14 +8,28 @@ const cookie='__Host-rastr';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
 const send=(data,status=200,extra={})=>Response.json(data,{status,headers:{...headers,...extra}});
 const error=(message,status=400)=>send({error:message},status);
+// A secret may be copied as a complete .env line or an HTTP header.
+function providerKey(env){
+ return (env.MAGNIFIC_API_KEY||'').trim()
+  .replace(/^(?:(?:MAGNIFIC|FREEPIK)_API_KEY\s*=|x-(?:magnific|freepik)-api-key\s*:)\s*/i,'')
+  .replace(/^(['"])(.+)\1$/,'$2').trim();
+}
+function keyIssue(env){
+ const k=providerKey(env);
+ if(/[*•●…]|\.\.\./.test(k))return 'Вместо полного ключа сохранена скрытая часть. Скопируйте ключ целиком при создании.';
+ if(k.startsWith('nen_'))return 'Для сервера нужен ключ Magnific. Личные коды подходят только для входа в Растр.';
+ if(/^(?:Bearer\s|eyJ[\w-]+\.)/i.test(k))return 'Для этой настройки нужен ключ из раздела API Keys, а не токен входа.';
+ if(!k||/[^\x21-\x7e]/.test(k)||/^https?:\/\//i.test(k))return 'Проверьте формат ключа Magnific. Вставьте только сам ключ одной строкой.';
+ return '';
+}
 // Only show known reasons. Provider messages may echo account data or prompts.
-async function priceFailure(res){
+async function priceFailure(res,accountStatus){
  const {status}=res;
  let body;
  try{body=await res.json()}catch{}
  const detail=String(body?.message||body?.detail||'').toLowerCase();
  const fields=['prompt','resolution','aspect_ratio','count','transparent_background','model'];
- const invalid=fields.filter(name=>Array.isArray(body?.invalid_params)&&body.invalid_params.some(p=>p?.field===name||p?.field==='body.'+name));
+ const invalid=fields.filter(name=>Object.hasOwn(body?.details?.errors||{},name)||(Array.isArray(body?.invalid_params)&&body.invalid_params.some(p=>p?.field===name||p?.field==='body.'+name)));
  let reason={
   400:'Проверьте параметры изображения.',
   401:'Ключ API не принят. Проверьте ключ НЭН в Cloudflare.',
@@ -24,10 +38,18 @@ async function priceFailure(res){
   404:'Адрес запроса цены не найден.',
   421:'Этот ключ выдан для другого сервера Magnific.',
   422:'Модель или параметры недоступны для этого аккаунта.',
-  429:'Слишком много запросов. Повторите позже.'
+  428:'Модель отключена в настройках организации.',
+  429:'Слишком много запросов. Повторите позже.',
+  458:'Тариф аккаунта не включает эту модель.'
  }[status]||'Не удалось получить цену. Повторите позже.';
- if(status===403){
-  if(detail.includes('ip address'))reason='Ключ не разрешает запросы с IP-адреса сервера.';
+ if(status===401){
+  if(accountStatus===200)reason='Ключ API принят для аккаунта. Magnific отклонил запрос цены Seedream 5.5.';
+  if(accountStatus===401)reason='Ключ API не прошёл проверку даже для входа в аккаунт Magnific API v2. Проверьте, действует ли ключ и скопирован ли он целиком.';
+  if(accountStatus===403)reason='Доступ к аккаунту через API v2 запрещён (403). Проверьте тариф и разрешения.';
+  if(accountStatus===421)reason='Ключ выдан для другого сервера Magnific.';
+ }else if(status===403){
+  if(body?.code==='magnific_api_disabled')reason='В организации отключён доступ к Magnific API.';
+  else if(detail.includes('ip address'))reason='Ключ не разрешает запросы с IP-адреса сервера.';
   else if(body?.code==='subscription_required'||/subscription|plan|enterprise|business|pay.as.you.go/.test(detail))reason='Тариф ключа не даёт доступа к этому запросу API v2.';
   else if(/model|seedream|tool/.test(detail))reason='Проверьте доступ ключа к Seedream 5.5.';
  }else if((status===400||status===422)&&invalid.length)reason='Проверьте параметры изображения ('+invalid.join(', ')+').';
@@ -142,8 +164,10 @@ export class TeamBudget {
   let payload;
   try{payload=imageRequest({text,count,quality})}catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
+  const issue=keyIssue(this.env);
+  if(issue)return error(issue+' Генерация не запущена.',502);
   const quote=await this.api(model+'?dry_run=true',payload);
-  if(!quote.ok)return priceFailure(quote);
+  if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined);
   const price=(await quote.json()).data;
   if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
@@ -165,8 +189,19 @@ export class TeamBudget {
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
   return send({...this.balance(),id},202);
  }
+ async checkAccount(){
+  // Distinguish invalid credentials from a model-specific failure. Discard account data.
+  if(!this.accountCheck||this.accountCheck.until<=Date.now()){
+   const result=this.api('/account').then(r=>{
+    r.body?.cancel().catch(()=>{});
+    return r.status;
+   }).catch(()=>0);
+   this.accountCheck={until:Date.now()+60000,result};
+  }
+  return this.accountCheck.result;
+ }
  async api(path,body){
-  const h={'x-magnific-api-key':this.env.MAGNIFIC_API_KEY.trim(),'Accept':'application/json'};
+  const h={'x-magnific-api-key':providerKey(this.env),'Accept':'application/json'};
   if(body)h['Content-Type']='application/json';
   return fetch(endpoint+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(25000)});
  }

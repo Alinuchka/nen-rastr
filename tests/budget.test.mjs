@@ -92,8 +92,8 @@ test('Price errors are actionable without revealing credentials or reserving fun
  const {api,login,a,state,env,job}=setup(t),cookie=await login(a);
  for(const [status,reason,pattern] of [[400,'validation',/aspect_ratio/],[401,'bad key',/Ключ API/],[403,'plan',/Тариф/],[403,'IP address',/IP-/],[422,'not allowed',/aspect_ratio/],[429,'quota',/Слишком/],[503,'retry',/Повторите/]]){
   let paid=0;
-  globalThis.fetch=async url=>{
-   if(!url.endsWith('?dry_run=true'))paid++;
+  globalThis.fetch=async (url,options)=>{
+   if(!url.endsWith('?dry_run=true')&&!(url==='https://api.magnific.com/v2/account'&&options.method==='GET'))paid++;
    return Response.json({message:reason+' '+env.MAGNIFIC_API_KEY,invalid_params:[{field:'body.aspect_ratio'},{field:a}]},{status});
   };
   for(const action of ['quote','generate']){
@@ -105,6 +105,37 @@ test('Price errors are actionable without revealing credentials or reserving fun
   }
   assert.equal(paid,0);assert.equal(state.balance().remaining,5000);
  }
+});
+test('A malformed service credential stays local, including masked values and team codes',async t=>{
+ const {api,login,a,state,env,job}=setup(t),cookie=await login(a);
+ let calls=0;
+ globalThis.fetch=async()=>{calls++;throw Error('unexpected network')};
+ for(const bad of ['test****123','test••••123','test…123','test...123','nen_'+crypto.randomUUID(),'Bearer token','two\nlines']){
+  env.MAGNIFIC_API_KEY=bad;
+  const res=await api('quote',job(),cookie);
+  assert.equal(res.status,502);assert.ok(!(await res.text()).includes(bad));
+ }
+ assert.equal(calls,0);assert.equal(state.balance().remaining,5000);
+});
+test('A failed quote only reads account status once without exposing the response',async t=>{
+ const {api,login,a,env,job,state}=setup(t),cookie=await login(a);
+ const original=env.MAGNIFIC_API_KEY;
+ env.MAGNIFIC_API_KEY='MAGNIFIC_API_KEY="'+original+'"';
+ const calls=[];
+ globalThis.fetch=async (url,opts)=>{
+  calls.push(opts.method+' '+url);
+  assert.equal(opts.headers['x-magnific-api-key'],original);
+  assert.equal(opts.redirect,'manual');
+  if(opts.method==='GET')return Response.json({sensitive:original});
+  return Response.json({code:'unauthenticated',message:original},{status:401});
+ };
+ for(const method of ['quote','generate']){
+  const {error}=await (await api(method,job(),cookie)).json();
+  assert.match(error,/принят для аккаунта/);assert.ok(!error.includes(original));
+ }
+ const dry='POST https://api.magnific.com/v2/images/generate/seedream-5-5?dry_run=true';
+ assert.deepEqual(calls,[dry,'GET https://api.magnific.com/v2/account',dry]);
+ assert.equal(state.balance().remaining,5000);
 });
 test('Budget renews at midnight in Moscow',t=>{
  assert.equal(period(Date.parse('2026-12-31T20:59:59Z')),'2026-12');
