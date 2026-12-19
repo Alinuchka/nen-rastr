@@ -186,7 +186,7 @@ function layer(o,photo=false){
  return {kind,decoration:!photo&&!!o.decoration,motif:String(o.motif||'').slice(0,20),keepColor:photo&&!!o.keepColor,name:String(o.name||'Слой').slice(0,60),prompt:String(o.prompt||'').slice(0,2200),x:numeric(o.x,.5,-.5,1.5),y:numeric(o.y,.5,-.5,1.5),h:numeric(o.h,.58,.04,2.4),w:numeric(o.w,.4,.02,2.4),angle:numeric(o.angle,0,-180,180),color:col(o.color,palette[2]),tint:col(o.tint,'none'),outline:numeric(o.outline,photo?10:0,0,32),contrast:numeric(o.contrast,8,-70,80),light:numeric(o.light,2,-50,50),strength:numeric(o.strength,photo?100:38,0,150),points,hidden:!!o.hidden,flip:!!o.flip,src:photo?o.src:undefined};
 }
 function fromPlan(plan,sources,w,h,topic){
- const shapes=plan.shapes.slice(0,6),back=shapes.filter(x=>!x.front),front=shapes.filter(x=>x.front);
+ const shapes=plan.shapes.slice(0,6).map(s=>({...s,decoration:true})),back=shapes.filter(x=>!x.front),front=shapes.filter(x=>x.front);
  const photos=plan.photos.map((p,i)=>{const a=layer({...p,src:sources[i]},true),m=images.get(a.src);
  a.h=Math.min(a.h,(w<h?.93:.72)*w/h*m.height/m.width);
  a.x=clamp(a.x,.1,.9);a.y=clamp(a.y,.12,.88);
@@ -621,7 +621,7 @@ async function runTeam(ctx,resume){
     }
    }
    signal.throwIfAborted();
-   $('stage').textContent='Создаём вырезки в Magnific';
+   $('stage').textContent='Создаём изображение в Magnific';
    $('detail').textContent='Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
    $('cancel').textContent='Не ждать';
    sent=true;
@@ -797,12 +797,12 @@ function artDirection(text,variant,focus,w,h){
   put(name,motif,color,cx,cy,size*unit/ratio,size*unit,angle)
  }
  function shadow(color){
-  pieces.push({name:'Тень на бумаге',kind:'ellipse',color,x:.5,y:.91,h:.088,w:.78,angle:-2,strength:14,decoration:true})
+  pieces.push({name:'Тень на бумаге',kind:'ellipse',color,x:.54,y:.906,h:.103,w:.68,angle:-2,strength:14,decoration:true})
  }
  const slant=()=>put('Диагональ','split',a,.5,.61,1.12,.96);
  const flash=()=>square('Лучи у детали','signal',b,clamp(x+(x>.5?.13:-.13),.11,.89),clamp(y-.11,.16,.84),.21,x>.5?-28:-145);
  if(theme==='holiday'){
-  if(v===0)square('Ель из бумаги','pine',a,far,.42,.98,-9*side);
+  if(v===0)square('Ель из бумаги','pine',a,far,.42,.95,side*7);
   if(v===1)put('Лента','split',a,.5,.45,1.16,1.36);
   if(v===2)square('Луна','lune',b,far,.33,.56,-20);
   put('Снежный склон','drift',v===2?a:b,.5,.945,1.14,.42,0,18);
@@ -851,12 +851,12 @@ function artDirection(text,variant,focus,w,h){
 function segmentScene(p,w,h,limit){
  const n=w*h,labels=new Int32Array(n),queue=new Int32Array(n);
  const solid=i=>p[4*i+3]>64;
- const chroma=i=>{const j=4*i,max=Math.max(p[j],p[j+1],p[j+2]),min=Math.min(p[j],p[j+1],p[j+2]);return max-min>Math.max(30,max*.29)};
+ const chroma=i=>{const j=4*i,max=Math.max(p[j],p[j+1],p[j+2]),min=Math.min(p[j],p[j+1],p[j+2]);return max-min>Math.max(8,max*.26)};
  let opaque=0;
  for(let i=0;i<n;i++)if(solid(i))opaque++;
  if(!opaque)throw Error('На изображении нет видимых объектов.');
  // Recover a flat matte only when it dominates all four edges.
- if(opaque>n*.99){
+ if(opaque>n*.99&&solid(0)){
   const r=p[0],g=p[1],b=p[2];
   const matte=i=>Math.max(Math.abs(p[4*i]-r),Math.abs(p[4*i+1]-g),Math.abs(p[4*i+2]-b))<25;
   let match=0;
@@ -938,6 +938,30 @@ function segmentScene(p,w,h,limit){
   });
   owners.set(part.id,at)
  }
+ // Neutral folds, highlights and interior holes in a coloured object belong to
+ // its silhouette. Reattach small islands enclosed by or touching the accent.
+ const tagged=groups.findIndex(g=>g.id>regionsEnd);
+ if(tagged!==-1){
+  const seen=new Uint8Array(n);
+  for(let start=0;start<n;start++){
+   const k=owners.get(labels[start]);
+   if(seen[start]||k===undefined||groups[k].id>regionsEnd)continue;
+   let tail=1,near=-1;
+   queue[0]=start;seen[start]=1;
+   const visit=i=>{
+    const v=owners.get(labels[i]);
+    if(v===undefined)return;
+    if(v===k&&!seen[i]){queue[tail++]=i;seen[i]=1}
+    else if(groups[v].id>regionsEnd)near=v
+   };
+   for(let head=0;head<tail;head++){
+    const i=queue[head],x=i%w;
+    if(x)visit(i-1);if(x+1<w)visit(i+1);if(i>=w)visit(i-w);if(i<n-w)visit(i+w)
+   }
+   if(near>=0&&tail<groups[near].size*.3&&tail<groups[k].size*.28)
+    for(let i=0;i<tail;i++)labels[queue[i]]=groups[near].id
+  }
+ }
  const boxes=groups.map(()=>({x0:w,x1:0,y0:h,y1:0,pixels:0,bright:0}));
  for(let i=0;i<n;i++){
   const k=owners.get(labels[i]);
@@ -946,6 +970,11 @@ function segmentScene(p,w,h,limit){
   b.x0=Math.min(x,b.x0);b.x1=Math.max(x,b.x1);b.y0=Math.min(y,b.y0);b.y1=Math.max(y,b.y1);
   b.pixels++;if(chroma(i))b.bright++
  }
+ // Measure the direction in which a bent torso leans, in original image coordinates.
+ const main=boxes[0],top=Math.min(h,Math.round(main.y0+.22*(main.y1+1-main.y0)));
+ let mass=0,sum=0;
+ for(let y=main.y0;y<top;y++)for(let x=main.x0;x<=main.x1;x++)if(labels[y*w+x]===1){sum+=x;mass++}
+ main.lean=mass?((sum/mass-main.x0)/(main.x1+1-main.x0)-.5):0;
  return {boxes,labels,tight}
 }
 async function extractParts(p,w,h,labels,boxes){
@@ -981,12 +1010,25 @@ function arrangeScene(parts,boxes,text,idea,flat){
  const mood=text+' '+(idea?.scene||''),theme=sceneTheme(mood);
  const seed=theme==='holiday'?0:styleSeed(mood)%12;
  const layout=sceneFrame(doc.w,doc.h,boxes);
+ const [hero,item]=boxes;
+ // Correct a common profile error: the prop was generated behind a seated figure.
+ // Only intervene for a clear downward gaze and a disproportionately low, coloured prop.
+ if(!flat&&boxes.length===2&&doc.w>doc.h&&/смотр|рассматр|разгляд|глядит|взгляд|наклон|вглядыв|looking|staring/i.test(mood)
+    &&/полу|земле|колен|сидит|присел|у ног|наклон|sitting|floor/i.test(mood)
+    &&item.bright>item.pixels*.35&&hero.bright<hero.pixels*.1&&Math.abs(hero.lean)>.115
+    &&(layout[1].x-layout[0].x)*hero.lean<0&&layout[1].y>layout[0].y+.12){
+   const ratio=doc.w/doc.h,side=layout[1].x>layout[0].x?1:-1;
+   const height=Math.min(.804,.63*ratio*(hero.y1-hero.y0+1)/(hero.x1-hero.x0+1));
+   const propHeight=Math.min(.368,.48*ratio*(item.y1-item.y0+1)/(item.x1-item.x0+1));
+   Object.assign(layout[0],{x:.5+side*.05,y:.864-height*.5,h:height});
+   Object.assign(layout[1],{x:.5+side*.023,y:.96-propHeight*.5,h:propHeight,flip:true})
+ }
  const plan=artDirection(mood,seed,layout[1]||layout[0],doc.w,doc.h);
  const colourIndex=boxes.findIndex(b=>b.bright>b.pixels*.22);
  const linked=boxes.length===1;
  const photos=layout.map((pos,i)=>{
   const box=boxes[i],prompt=linked?(idea?.scene||text):(idea?.objects[i]||'');
-  const name=linked?'Сцена':prompt?prompt.split(',')[0].slice(0,49):i===0?'Главный план':'Деталь '+i;
+  const name=linked?'Сцена':prompt?prompt.split(',')[0].slice(0,49):i===0?'Главный план':i===colourIndex?'Цветной акцент':'Деталь '+i;
   const outline=flat||plan.theme==='quiet'||(i===colourIndex&&i>0)||seed%4===2?0:i===0?Math.round(Math.min(doc.w,doc.h)*.011):0;
   return {...pos,prompt,name,outline,keepColor:linked||box.bright/box.pixels>.06,contrast:10,strength:93}
  });
@@ -1077,7 +1119,6 @@ function planSheet(parts,text,idea){
  const n=parts.length,w=doc.w,h=doc.h,portrait=h>w;
  const sensitive=/смерт|утрат|травм|насили|потер|болезн|умира|развод|горе|скорб|депрес|буллинг/i.test(text);
  const seed=[...text].reduce((a,c)=>(Math.imul(a,31)+c.codePointAt(0))>>>0,73);
- const [bg,primary,second]=sensitive?[0,6,5]:[[0,1,2],[0,3,4],[1,0,4],[0,2,1],[3,0,5]][seed%5];
  const layout=portrait?(n===2?[[.38,.708,.65],[.67,.24,.39]]:[[.39,.715,.62],[.27,.3,.28],[.72,.24,.375]]):
  n===2?[[.293,.56,.98],[.745,.48,.67]]:[[.237,.565,.965],[.52,.343,.48],[.82,.645,.795]];
  const photos=layout.map(([x,y,height],i)=>{
@@ -1092,10 +1133,8 @@ function planSheet(parts,text,idea){
   const name=prompt?prompt.split(',')[0].slice(0,50):'Вырезка '+(i+1);
   return {x,y,h:size,name,angle:i===1&&!sensitive&&!idea?(seed%2?-9:9):0,prompt,keepWhole:!!prompt}
  });
- const p=photos[1],a=photos[0],sizes=portrait?[.79,.65]:[.71,n===3?.426:.57];
- const shapes=[{name:'Цветовое пятно',kind:'ellipse',x:a.x-.04,y:a.y+.08,w:sizes[0],h:Math.min(1.38,sizes[0]*w/h),color:palette[primary],strength:22},
- {name:sensitive?'Свет':'Акцент',kind:sensitive?'ellipse':'polygon',x:p.x,y:p.y,w:sizes[1],h:Math.min(1.18,sizes[1]*w/h),points:star(9+seed%5),angle:seed%30-15,color:palette[second],strength:32}];
- return {name:text.slice(0,55),bg:palette[bg],shapes,photos}
+ const variant=sceneTheme(text)==='holiday'?0:seed%12;
+ return {name:text.slice(0,55),...artDirection(text,variant,photos[1],doc.w,doc.h),photos,variant}
 }
 // Prefer the clear vertical gutters nearest the requested division.
 let previousSheet;

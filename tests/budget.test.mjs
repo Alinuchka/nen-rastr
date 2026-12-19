@@ -392,3 +392,21 @@ test('Recovery distinguishes a composed scene from an old sheet or a standalone 
  assert.equal((await (await api('status',{},cookie)).json()).sceneCount,0);
  assert.equal((await (await api('generate',{...job(),count:1},cookie)).json()).sceneCount,0)
 });
+
+test('Black stitches inside a saturated prop do not remain on the actor layer',()=>{
+ const {segmentScene}=engine(),p=new Uint8ClampedArray(40000);
+ patchPixels(p,100,10,5,45,77,190,190,190);
+ patchPixels(p,100,55,30,40,50,245,21,32);
+ patchPixels(p,100,59,45,26,10,6,6,6);
+ const {boxes,labels}=segmentScene(p,100,100,2);
+ assert.equal(boxes[0].x1,54);assert.equal(boxes[1].pixels,2000);
+ assert.equal(labels[50*100+61],2);
+});
+test('Reframe a low prop behind a leaning figure only when downward attention is part of the brief',()=>{
+ const {arrangeScene}=engine();
+ const boxes=[{x0:10,x1:680,y0:14,y1:464,bright:0,pixels:500,lean:-.22},{x0:437,x1:1000,y0:336,y1:561,bright:200,pixels:300}];
+ const down=arrangeScene([],boxes,'Ребёнок сидит на полу и рассматривает варежку',null,false);
+ assert.equal(down.photos[1].flip,true);assert.ok(down.photos[1].x<down.photos[0].x);
+ const other=arrangeScene([],boxes,'Ребёнок спешит на прогулку',null,false);
+ assert.ok(!other.photos[1].flip);assert.ok(other.photos[1].x>other.photos[0].x);
+});
