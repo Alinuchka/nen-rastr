@@ -8,6 +8,31 @@ const cookie='__Host-rastr';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
 const send=(data,status=200,extra={})=>Response.json(data,{status,headers:{...headers,...extra}});
 const error=(message,status=400)=>send({error:message},status);
+// Only show known reasons. Provider messages may echo account data or prompts.
+async function priceFailure(res){
+ const {status}=res;
+ let body;
+ try{body=await res.json()}catch{}
+ const detail=String(body?.message||body?.detail||'').toLowerCase();
+ const fields=['prompt','resolution','aspect_ratio','count','transparent_background','model'];
+ const invalid=fields.filter(name=>Array.isArray(body?.invalid_params)&&body.invalid_params.some(p=>p?.field===name||p?.field==='body.'+name));
+ let reason={
+  400:'Проверьте параметры изображения.',
+  401:'Ключ API не принят. Проверьте ключ НЭН в Cloudflare.',
+  402:'На балансе Magnific недостаточно кредитов.',
+  403:'Нет доступа к API v2 или модели Seedream 5.5. Проверьте тариф и разрешения ключа.',
+  404:'Адрес запроса цены не найден.',
+  421:'Этот ключ выдан для другого сервера Magnific.',
+  422:'Модель или параметры недоступны для этого аккаунта.',
+  429:'Слишком много запросов. Повторите позже.'
+ }[status]||'Не удалось получить цену. Повторите позже.';
+ if(status===403){
+  if(detail.includes('ip address'))reason='Ключ не разрешает запросы с IP-адреса сервера.';
+  else if(body?.code==='subscription_required'||/subscription|plan|enterprise|business|pay.as.you.go/.test(detail))reason='Тариф ключа не даёт доступа к этому запросу API v2.';
+  else if(/model|seedream|tool/.test(detail))reason='Проверьте доступ ключа к Seedream 5.5.';
+ }else if((status===400||status===422)&&invalid.length)reason='Проверьте параметры изображения ('+invalid.join(', ')+').';
+ return error('Magnific ('+status+'). '+reason+' Генерация не запущена.',502);
+}
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
 const codePattern=/^nen_[A-Za-z0-9_-]{24,64}$/;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -118,7 +143,7 @@ export class TeamBudget {
   try{payload=imageRequest({text,count,quality})}catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const quote=await this.api(model+'?dry_run=true',payload);
-  if(!quote.ok)return error('Magnific не подтвердил цену. Проверьте доступ к Seedream 5.5 и ключ API.',502);
+  if(!quote.ok)return priceFailure(quote);
   const price=(await quote.json()).data;
   if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
@@ -141,7 +166,7 @@ export class TeamBudget {
   return send({...this.balance(),id},202);
  }
  async api(path,body){
-  const h={'x-magnific-api-key':this.env.MAGNIFIC_API_KEY};
+  const h={'x-magnific-api-key':this.env.MAGNIFIC_API_KEY.trim(),'Accept':'application/json'};
   if(body)h['Content-Type']='application/json';
   return fetch(endpoint+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(25000)});
  }

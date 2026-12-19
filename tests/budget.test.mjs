@@ -88,6 +88,24 @@ test('Rejected request releases funds, uncertain outcome keeps reservation',asyn
  stats.status=422;await api('generate',job(),key);assert.equal(state.balance().remaining,5000);
  stats.status=0;await api('generate',job(),key);assert.equal(state.balance().remaining,4975)
 });
+test('Price errors are actionable without revealing credentials or reserving funds',async t=>{
+ const {api,login,a,state,env,job}=setup(t),cookie=await login(a);
+ for(const [status,reason,pattern] of [[400,'validation',/aspect_ratio/],[401,'bad key',/Ключ API/],[403,'plan',/Тариф/],[403,'IP address',/IP-/],[422,'not allowed',/aspect_ratio/],[429,'quota',/Слишком/],[503,'retry',/Повторите/]]){
+  let paid=0;
+  globalThis.fetch=async url=>{
+   if(!url.endsWith('?dry_run=true'))paid++;
+   return Response.json({message:reason+' '+env.MAGNIFIC_API_KEY,invalid_params:[{field:'body.aspect_ratio'},{field:a}]},{status});
+  };
+  for(const action of ['quote','generate']){
+   const r=await api(action,job(),cookie);
+   assert.equal(r.status,502);
+   const {error}=await r.json();
+   assert.ok(error.includes('('+status+')'));assert.match(error,pattern);
+   assert.ok(!error.includes(env.MAGNIFIC_API_KEY)&&!error.includes(a));
+  }
+  assert.equal(paid,0);assert.equal(state.balance().remaining,5000);
+ }
+});
 test('Budget renews at midnight in Moscow',t=>{
  assert.equal(period(Date.parse('2026-12-31T20:59:59Z')),'2026-12');
  assert.equal(period(Date.parse('2026-12-31T21:00:00Z')),'2027-01');
