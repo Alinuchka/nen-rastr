@@ -342,6 +342,40 @@ test('A price change returns a new label without starting a job',async t=>{
 
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const script=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+function outlineMask(){
+ const env={clamp:(v,a,b)=>Math.max(a,Math.min(v,b))};
+ runInNewContext(script.slice(script.indexOf('function distances('),script.indexOf('function raster(')),env);
+ return env.photoRim
+}
+test('Photo outline keeps its specified width on straight edges and fades smoothly',()=>{
+ const mask=outlineMask(),w=184,h=160,p=new Uint8ClampedArray(4*w*h);
+ for(let y=0;y<h;y++)for(let x=65;x<155;x++)p[4*(y*w+x)+3]=255;
+ for(const r of [1,6,16,30]){
+  const a=mask(p,w,h,r),edge=80*w+65-r;
+  assert.ok(a[edge-2]<.01&&a[edge-1]>0&&a[edge-1]<.5&&a[edge]>.5&&a[edge+1]>.99);
+  assert.equal(a[80*w+94],1);
+ }
+});
+test('Hair flyaways and translucent fringe do not grow bumps or change source pixels',()=>{
+ const mask=outlineMask(),w=120,h=100,p=new Uint8ClampedArray(4*w*h);
+ for(let y=42;y<93;y++)for(let x=8;x<110;x++)p[4*(y*w+x)+3]=255;
+ for(let y=35;y<42;y++)p[4*(y*w+58)+3]=215;
+ p[4*(24*w+40)+3]=125;
+ const original=p.slice(),a=mask(p,w,h,6);
+ assert.deepEqual(p,original);
+ assert.equal(a[24*w+40],0);
+ const top=x=>{for(let y=0;y<h;y++)if(a[y*w+x]>.5)return y;return h};
+ assert.ok(Math.abs(top(58)-top(38))<=1);
+ assert.equal(top(38),36)
+});
+test('A small thin cutout without an opaque core still has a visible outline',()=>{
+ const mask=outlineMask(),w=96,h=64,p=new Uint8ClampedArray(4*w*h);
+ for(let x=20;x<76;x++)p[4*(32*w+x)+3]=255;
+ const a=mask(p,w,h,6);
+ assert.equal(a[32*w+45],1);
+ assert.ok(a[29*w+45]>.5);
+ assert.equal(a[15*w+45],0)
+});
 test('Editor compiles and its standalone prompt matches the server',()=>{
  new Script(script);
  assert.ok(script.includes(imageRequest.toString()));

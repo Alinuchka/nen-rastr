@@ -276,11 +276,18 @@ function shape(g,l,w,h){
  else l.points.forEach((p,i)=>g[i?'lineTo':'moveTo'](p.x*w,p.y*h));
  if(l.kind==='line')g.stroke();else{g.closePath();g.fill()}
 }
-// Distance to an opaque pixel in a photo, using two chamfer passes. The rim is printed last.
-function distances(p,w,h){
- const d=new Float32Array(w*h),s=Math.SQRT2;
+// Distance to a solid pixel. A spare buffer lets the photo edge reuse the blur workspace.
+function distances(p,w,h,d=new Float32Array(w*h),core=false){
+ const s=Math.SQRT2;
  for(let i=0;i<d.length;i++){
-  const x=i%w;let r=p[4*i+3]>124?0:100;
+  const x=i%w,j=i*4+3;
+  // A fully opaque, locally supported core keeps flyaways from growing new bumps.
+  let solid=p[j]>124;
+  if(core&&solid){
+   const dx=8,dy=8*w;
+   solid=x>=2&&x<w-2&&i>=2*w&&i+2*w<d.length&&p[j]>249&&p[j-dx]+p[j+dx]+p[j-dy]+p[j+dy]>970
+  }
+  let r=solid?0:100;
   if(x)r=Math.min(r,d[i-1]+1);
   if(i>=w)r=Math.min(r,d[i-w]+1,x?d[i-w-1]+s:100,x<w-1?d[i-w+1]+s:100);
   d[i]=r;
@@ -293,6 +300,55 @@ function distances(p,w,h){
  }
  return d
 }
+// Blur only the silhouette. Three box passes approximate a Gaussian, with
+// zero beyond the padded layer and a subpixel transition at the paper edge.
+function photoRim(p,w,h,r){
+ const n=w*h,field=new Float32Array(n),tmp=new Float32Array(n);
+ const k=Math.max(2,Math.round(Math.min(r*1.7,r*.7+6))),size=2*k+1;
+ for(let i=0;i<n;i++)field[i]=(p[4*i+3]/255)**3;
+ const sums=new Float64Array(w);
+ for(let pass=0;pass<3;pass++){
+  for(let row=0;row<n;row+=w){
+   let sum=0;
+   for(let x=0;x<Math.min(k,w);x++)sum+=field[row+x];
+   for(let x=0;x<w;x++){
+    if(x+k<w)sum+=field[row+x+k];
+    if(x>k)sum-=field[row+x-k-1];
+    tmp[row+x]=sum/size
+   }
+  }
+  sums.fill(0);
+  for(let i=0;i<Math.min(k,h)*w;i++)sums[i%w]+=tmp[i];
+  for(let y=0;y<h;y++){
+   const add=(y+k)*w,remove=(y-k-1)*w;
+   for(let x=0,i=y*w;x<w;x++,i++){
+    if(add<n)sums[x]+=tmp[add+x];
+    if(remove>=0)sums[x]-=tmp[remove+x];
+    field[i]=sums[x]/size
+   }
+  }
+ }
+ // The 3-box profile gives the requested offset on straight edges.
+ const t=1.5-r/size,threshold=(t**3-3*Math.max(0,t-1)**3)/6;
+ const slope=(t*t-3*Math.max(0,t-1)**2)/(2*size);
+ // Protect the tips of noses, fingers and narrow objects from over-smoothing.
+ distances(p,w,h,tmp,true);
+ // On a very thin cutout there may be no opaque core at all.
+ if(!tmp.includes(0))distances(p,w,h,tmp);
+ for(let i=0;i<n;i++){
+  const local=(r*.92-tmp[i])/1.35;
+  field[i]=Math.max(local,(field[i]-threshold)/(1.22*slope))
+ }
+ // Blend the two contours in a narrow band before resolving opacity.
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x;
+  if(field[i]<-3||field[i]>3||x<2||x>=w-2||y<2||y>=h-2){tmp[i]=clamp(.5+field[i],0,1);continue}
+  let sum=0;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)sum+=field[i+dy*w+dx];
+  tmp[i]=clamp(.5+sum/25,0,1)
+ }
+ return tmp
+}
 function raster(l){
  const {w,h}=dims(l),a=rad(l.angle),co=Math.cos(a),si=Math.sin(a);
  const pad=l.outline+3+(l.kind==='line'?Math.min(w,h)*.05:0);
@@ -303,32 +359,37 @@ function raster(l){
  if(l.kind==='photo'){g.imageSmoothingQuality='high';g.drawImage(images.get(l.src),0,0,w,h)}else shape(g,l,w,h);
  g.restore();
  let pixels=g.getImageData(0,0,W,H),p=pixels.data;
- // Smooth stray alpha specks before outlining a photographic silhouette.
- if(l.kind==='photo'&&l.outline>=2){
-  const softened=newCanvas(W,H).getContext('2d',{willReadFrequently:true});
-  softened.filter='blur(1.35px)';softened.drawImage(c,0,0);
-  const a=softened.getImageData(0,0,W,H).data;
-  for(let j=3;j<p.length;j+=4){
-   if(p[j]<42&&a[j]>95){p[j-1]=a[j-1];p[j-2]=a[j-2];p[j-3]=a[j-3]}
-   p[j]=a[j]
-  }
- }
- const rim=l.outline?distances(p,W,H):null;
+ const photo=l.kind==='photo';
+ const rim=!l.outline?null:photo?photoRim(p,W,H,l.outline):distances(p,W,H);
  const tint=l.tint==='none'?null:l.tint.slice(1).match(/../g).map(x=>parseInt(x,16));
  const f=2*Math.PI/doc.step,dx=f*Math.cos(rad(doc.rotation)),dy=f*Math.sin(rad(doc.rotation)),power=doc.screen===false?0:doc.amount*l.strength/10000;
  const alpha=new Uint8Array(W*H);
  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
   let j=i*4;
-  if(p[j+3]<116){if(rim&&rim[i]<l.outline+.55){p[j]=p[j+1]=p[j+2]=255;p[j+3]=255*clamp(l.outline+.55-rim[i],0,1)}else p[j+3]=0;alpha[i]=p[j+3];continue}
-  alpha[i]=p[j+3]=255;
+  let white=0;
+  if(photo&&rim){
+   const sourceAlpha=clamp((p[j+3]-38)/217,0,1);
+   const total=rim[i];
+   const paper=Math.max(0,total-sourceAlpha);
+   alpha[i]=p[j+3]=Math.round(255*total);
+   if(!total||!sourceAlpha){
+    if(paper)p[j]=p[j+1]=p[j+2]=255;
+    continue
+   }
+   white=paper/total
+  }else{
+   if(p[j+3]<116){if(rim&&rim[i]<l.outline+.55){p[j]=p[j+1]=p[j+2]=255;p[j+3]=255*clamp(l.outline+.55-rim[i],0,1)}else p[j+3]=0;alpha[i]=p[j+3];continue}
+   alpha[i]=p[j+3]=255
+  }
   const dot=(Math.cos(dx*x+dy*y)+Math.cos(dy*x-dx*y))*.46;
   if(l.kind==='photo'){
    let v=clamp(((.299*p[j]+.587*p[j+1]+.114*p[j+2])/255-.5)*(1+l.contrast*.01)+.5+l.light*.01,0,1);
    const screen=clamp(.5+(v-.5+dot*.52)*5,0,1);
    v=clamp(v+Math.min(1,power)*(screen-v)*(.29+.71*4*v*(1-v)),0,1);
    const lum=.299*p[j]+.587*p[j+1]+.114*p[j+2];
-   if(l.keepColor&&!tint&&!power&&!l.contrast&&!l.light)continue;
+   if(!white&&l.keepColor&&!tint&&!power&&!l.contrast&&!l.light)continue;
    for(let z=0;z<3;z++)p[j+z]=tint?(v<.55?tint[z]*v/.55:tint[z]+(255-tint[z])*(v-.55)/.45):v*255+(l.keepColor?(p[j+z]-lum):0)
+   if(white)for(let z=0;z<3;z++)p[j+z]+=(255-p[j+z])*white;
   }else for(let z=0;z<3;z++)p[j+z]+=dot*power*220;
  }
  g.putImageData(pixels,0,0);return {c,alpha}
