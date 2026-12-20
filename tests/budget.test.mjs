@@ -115,6 +115,16 @@ test('Legacy Muse covers remain downloadable, private and charged once',async t=
  charged=202;await api('result',item,key);
  assert.equal(state.balance().remaining,4938);assert.equal(state.balance().estimated,false);
 });
+test('Smart mask keeps protrusions and drops neighbours beyond the lasso, even across a row boundary',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function keepSelectedParts'),script.indexOf('async function findObject')),env);
+ const rgba=new Uint8ClampedArray(4*6*4).fill(255),mask=new Uint8Array(24),inside=new Uint8Array(24);
+ for(const i of [1,2,5,6,7,8,9,10,11,14,17,20])mask[i]=255;
+ for(const i of [1,2,6,7,8])inside[i]=1;
+ rgba[4*10+3]=0;
+ assert.equal(env.keepSelectedParts(mask,rgba,6,4,inside),8);
+ assert.deepEqual([...mask.keys()].filter(j=>mask[j]),[1,2,6,7,8,9,14,20]);
+});
 test('Removing residual white matte keeps tiny highlights and opaque images',()=>{
  const env={};
  runInNewContext(script.slice(script.indexOf('function cleanMatte'),script.indexOf('async function openPrint')),env);

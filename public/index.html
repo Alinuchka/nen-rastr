@@ -1664,6 +1664,29 @@ function edgeMask(p,w,h,inside,seed){
  if(count<area*.035||count>area*.985)throw Error('Не вижу границу. Обведите один предмет с небольшим запасом или выберите «Вручную».');
  return out
 }
+// SAM sees padding around a loose outline. Drop isolated neighbours from
+// that padding, while keeping protrusions connected to the chosen object.
+function keepSelectedParts(data,p,w,h,inside){
+ const n=w*h,seen=new Uint8Array(n),q=new Int32Array(n);
+ let count=0;
+ for(let j=0;j<n;j++)if(p[4*j+3]<=48)data[j]=0;
+ for(let i=0;i<n;i++){
+  if(!data[i]||seen[i])continue;
+  let size=1,hits=0;
+  q[0]=i;seen[i]=1;
+  for(let k=0;k<size;k++){
+   const j=q[k],x=j%w;
+   hits+=inside[j];
+   for(let dy=-w;dy<=w;dy+=w)for(let dx=x?-1:0;dx<=(x===w-1?0:1);dx++){
+    const a=j+dy+dx;
+    if(a>=0&&a<n&&data[a]&&!seen[a]){seen[a]=1;q[size++]=a}
+   }
+  }
+  if(!hits||hits<size*.32){for(let k=0;k<size;k++)data[q[k]]=0}
+  else count+=size
+ }
+ return count
+}
 async function findObject(scene,points,signal){
  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),a=Math.min(...xs),b=Math.min(...ys),c=Math.max(...xs),e=Math.max(...ys);
  if(c-a<7||e-b<7)throw Error('Обведите предмет целиком, с небольшим запасом.');
@@ -1691,11 +1714,8 @@ async function findObject(scene,points,signal){
  let data,local=false;
  try{data=await neuralMask({rgb,w,h,box,point,inside},signal)}
  catch{signal.throwIfAborted();data=edgeMask(p,w,h,inside,point);local=true}
- let found=0;
- for(let j=0;j<n;j++){
-  const visible=data[j]&&p[j*4+3]>48;
-  p[4*j+3]=visible?255:0;if(visible)found++
- }
+ const found=keepSelectedParts(data,p,w,h,inside);
+ for(let j=0;j<n;j++)p[4*j+3]=data[j]?255:0;
  if(found<12)throw Error('Предмет не найден. Попробуйте обвести его чуть ближе.');
  g.putImageData(rgba,0,0);
  return {mask:g.canvas,x,y,W,H,points:[],local}
