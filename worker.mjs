@@ -1,5 +1,6 @@
 import {imageRequest} from './request.mjs';
 import {planIdeas} from './ideas.mjs';
+import {coverRequest,coverPrice,runId,coverResult} from './flows.mjs';
 
 export const LIMIT = 5000;
 export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
@@ -24,7 +25,7 @@ function keyIssue(env){
  return '';
 }
 // Only show known reasons. Provider messages may echo account data or prompts.
-async function priceFailure(res,accountStatus){
+async function priceFailure(res,accountStatus,flow=false){
  const {status}=res;
  let body;
  try{body=await res.json()}catch{}
@@ -54,6 +55,11 @@ async function priceFailure(res,accountStatus){
   else if(body?.code==='subscription_required'||/subscription|plan|enterprise|business|pay.as.you.go/.test(detail))reason='Тариф ключа не даёт доступа к этому запросу API v2.';
   else if(/model|seedream|tool/.test(detail))reason='Проверьте доступ ключа к Seedream 5.5.';
  }else if((status===400||status===422)&&invalid.length)reason='Проверьте параметры изображения ('+invalid.join(', ')+').';
+ if(flow){
+  reason=reason.replaceAll('Seedream 5.5','схеме коллажа');
+  if([400,422].includes(status))reason='Magnific не принял параметры схемы. Проверьте описание и формат.';
+  if([403,404].includes(status))reason='У ключа НЭН нет доступа к этой схеме Magnific. Проверьте права на Flows.';
+ }
  return error('Magnific ('+status+'). '+reason+' Генерация не запущена.',502);
 }
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
@@ -62,7 +68,7 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const safeId=/^[\w-]{1,80}$/;
 const sessionCookie=(v,ttl)=>({'Set-Cookie':cookie+'='+v+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='+ttl});
 const maxBytes=18000000;
-const mediaTypes=new Set(['image/png','image/webp']);
+const mediaTypes=new Set(['image/png','image/webp','image/jpeg']);
 const mimeOf=file=>(file.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
 const redirectStatus=new Set([301,302,303,307,308]);
 function mediaUrl(value,base){
@@ -94,7 +100,7 @@ async function imageResponse(file){
  let mime=mimeOf(file);
  if(!mediaTypes.has(mime)&&mime!=='application/octet-stream'&&mime!=='binary/octet-stream'&&mime!==''){
   await file.body.cancel();
-  return error('Ожидался файл PNG или WebP. Проверьте формат результата в Magnific.',502);
+  return error('Ожидался файл PNG, JPG или WebP. Проверьте формат результата в Magnific.',502);
  }
  if(Number(file.headers.get('content-length'))>maxBytes){await file.body.cancel();return error('Размер файла превышает 18 МБ.',502)}
  const reader=file.body.getReader(),chunks=[];
@@ -111,6 +117,7 @@ async function imageResponse(file){
  if(!mediaTypes.has(mime)){
   const h=new Uint8Array(await blob.slice(0,12).arrayBuffer());
   if([137,80,78,71,13,10,26,10].every((v,i)=>h[i]===v))mime='image/png';
+  else if(h[0]===255&&h[1]===216&&h[2]===255)mime='image/jpeg';
   else if(String.fromCharCode(...h.slice(0,4),...h.slice(8,12))==='RIFFWEBP')mime='image/webp';
   else return error('Сервис вернул файл в неизвестном формате.',502);
  }
@@ -157,18 +164,21 @@ export class TeamBudget {
   this.rows('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, member TEXT, month TEXT, price INTEGER, remote TEXT, created INTEGER)');
   this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
   this.rows('CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, elements INTEGER)');
+  this.rows('CREATE TABLE IF NOT EXISTS covers (id TEXT PRIMARY KEY, mode TEXT, estimate INTEGER, settled INTEGER DEFAULT 0)');
   this.rows('CREATE TABLE IF NOT EXISTS ideas_usage (member TEXT PRIMARY KEY, attempts INTEGER, started INTEGER, last INTEGER)');
  }
  balance(){
   const month=period();
   const used=this.one('SELECT COALESCE(SUM(price),0) AS used FROM jobs WHERE month=?',month).used;
-  return {enabled:true,connected:true,month,limit:LIMIT,remaining:LIMIT-used};
+  const estimated=!!this.one('SELECT 1 FROM covers JOIN jobs USING(id) WHERE month=? AND estimate>0 AND settled=0 LIMIT 1',month);
+  return {enabled:true,connected:true,month,limit:LIMIT,remaining:Math.max(0,LIMIT-used),estimated,collageFlows:true};
  }
  memberState(member){
   // An opaque local job ID can only be used with the same active team code.
   const latest=this.one('SELECT id FROM jobs WHERE member=? AND remote IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1',member);
   const scene=latest&&this.one('SELECT elements FROM scenes WHERE id=?',latest.id);
-  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0};
+  const cover=latest&&this.one('SELECT mode FROM covers WHERE id=?',latest.id);
+  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0,coverMode:cover?.mode||null};
  }
  // A single SQLite statement in one team object decides both concurrency and retries.
  reserve(id,member,price){
@@ -192,7 +202,7 @@ export class TeamBudget {
   const key=await digest(token||'');
   if(path==='/api/logout'){
    this.rows('DELETE FROM sessions WHERE token=?',key);
-   return send({enabled:true,connected:false},200,sessionCookie('',0));
+   return send({enabled:true,connected:false,collageFlows:true},200,sessionCookie('',0));
   }
   if(path==='/api/login'){
    const ip=await digest(req.headers.get('cf-connecting-ip')||'local');
@@ -201,6 +211,7 @@ export class TeamBudget {
    this.rows('DELETE FROM sessions WHERE expires<=?',now);
    this.rows('DELETE FROM jobs WHERE created<?',now-93*86400000);
    this.rows('DELETE FROM scenes WHERE id NOT IN (SELECT id FROM jobs)');
+   this.rows('DELETE FROM covers WHERE id NOT IN (SELECT id FROM jobs)');
    if(this.one('SELECT count FROM attempts WHERE ip=?',ip)?.count>=10)return error('Слишком много попыток. Повторите через 10 минут.',429);
    if(!allowed.includes(member)){
     this.rows('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1',ip,now+600000);
@@ -214,7 +225,7 @@ export class TeamBudget {
   }
   const member=this.one('SELECT member FROM sessions WHERE token=? AND expires>?',key,now)?.member;
   if(!member||!allowed.includes(member)){
-   if(path==='/api/status')return send({enabled:true,connected:false});
+   if(path==='/api/status')return send({enabled:true,connected:false,collageFlows:true});
    return error('Введите код НЭН заново.',401);
   }
   if(path==='/api/status')return send(this.memberState(member));
@@ -233,40 +244,59 @@ export class TeamBudget {
    const job=typeof id==='string'&&uuid.test(id)&&this.one('SELECT remote FROM jobs WHERE id=? AND member=?',id,member);
    if(!job)return error('Запрос не найден.',404);
    if(!job.remote)return error('Генерация пока не подтверждена. Проверьте историю Magnific.',409);
-   try{return await this.result(job.remote)}
+   const cover=this.one('SELECT * FROM covers WHERE id=?',id);
+   try{return cover ? await this.flowResult(job.remote,cover) : await this.result(job.remote)}
    catch{return error('Не удалось загрузить готовое изображение. Проверьте результат ещё раз без новой оплаты.',502)}
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
-  let payload;
-  try{payload=imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect})}catch{return error('Проверьте описание и формат.') }
+  let payload,flow,route=model;
+  try{
+   if(Object.hasOwn(input,'flow')){
+    flow=coverRequest(input);
+    route=flow.path;payload=flow.payload;
+   }else payload=imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect});
+  }catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
-  const quote=await this.api(model+'?dry_run=true',payload);
-  if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined);
-  const price=(await quote.json()).data;
-  if(price?.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
+  let quote=await this.api(route+'?dry_run=true',payload);
+  // Only retry validation, never the paid POST. Some versions expect input IDs.
+  if(flow&&[400,422].includes(quote.status)){
+   await quote.body?.cancel();
+   payload=flow.byId;
+   quote=await this.api(route+'?dry_run=true',payload);
+  }
+  if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined,!!flow);
+  const raw=await quote.json();
+  const price=flow?coverPrice(raw,input.flow):raw.data;
+  if(!price||(!flow&&price.certainty!=='exact')||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
-  if(path==='/api/quote')return send({...this.memberState(member),price:amount});
+  const pricing={price:amount,priceEstimated:!!price.estimated};
+  if(path==='/api/quote')return send({...this.memberState(member),...pricing});
   if(typeof id!=='string'||!uuid.test(id))return error('Проверьте номер запроса.',409);
-  if(input.price!==amount||input.month!==period())return send({...this.memberState(member),price:amount,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
-  if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
-  if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
+  if(input.price!==amount||input.month!==period()||price.estimated&&input.priceEstimated!==true)return send({...this.memberState(member),...pricing,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
+  // The text steps have variable cost. Hold one extra estimate while running,
+  // and count the quoted amount provisionally if a receipt is missing.
+  const reserve=price.estimated?amount*2:amount;
+  if(reserve>this.balance().remaining)return send({...this.memberState(member),error:price.estimated?'Для подбора идеи нужен запас на текстовые шаги. Попробуйте «Своя идея».':'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
+  if(!this.reserve(id,member,reserve))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
+  if(flow)this.rows('INSERT INTO covers (id,mode,estimate) VALUES(?,?,?)',id,input.flow,price.estimated?amount:0);
   // Never resend an uncertain paid request, even on an upstream timeout.
-  const response=await this.api(model,payload);
+  const response=await this.api(route,payload);
   if(!response.ok){
    if([400,401,402,403,404,422,429].includes(response.status)){
     this.rows('DELETE FROM jobs WHERE id=? AND remote IS NULL',id);
+    if(flow)this.rows('DELETE FROM covers WHERE id=?',id);
     return error('Magnific отклонил запрос. Резерв снят.',502);
    }
    return error('Нет подтверждения от Magnific. Резерв сохранён во избежание перерасхода.',502);
   }
-  const data=(await response.json()).data;
-  const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
+  const body=await response.json(),data=body.data;
+  const remote=flow?runId(body):(Array.isArray(data)?data[0]:data)?.creation_id;
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
-  if(count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
-  return send({...this.balance(),id,latestId:id,sceneCount:count>1?count:0},202);
+  if(!flow&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
+  return send({...this.balance(),id,latestId:id,coverMode:flow?input.flow:null,sceneCount:!flow&&count>1?count:0},202);
  }
  async checkAccount(){
   // Distinguish invalid credentials from a model-specific failure. Discard account data.
@@ -283,6 +313,25 @@ export class TeamBudget {
   const h={'x-magnific-api-key':providerKey(this.env),'Accept':'application/json'};
   if(body)h['Content-Type']='application/json';
   return fetch(endpoint+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(25000)});
+ }
+ async flowResult(remote,cover){
+  const res=await this.api('/flows/runs/'+remote);
+  if(!res.ok)return error('Не удалось проверить коллаж. Повторите проверку результата без новой оплаты.',502);
+  const result=coverResult(await res.json());
+  if(result.pending)return send({pending:true},202);
+  if(result.failed)return error('Magnific не выдал готовый коллаж. Проверьте историю. Повторной оплаты нет.',502);
+  if(cover.estimate&&!cover.settled){
+   this.rows('UPDATE jobs SET price=? WHERE id=? AND EXISTS (SELECT 1 FROM covers WHERE id=? AND settled=0)',result.charged??cover.estimate,cover.id,cover.id);
+   if(result.charged)this.rows('UPDATE covers SET settled=1 WHERE id=?',cover.id);
+  }
+  const url=mediaUrl(result.url);
+  if(url){
+   const file=await mediaFetch(url);
+   if(file?.ok)return imageResponse(file);
+   await file?.body?.cancel();
+  }
+  if(result.id)return this.result(result.id);
+  return error('Не удалось получить файл обложки. Проверьте результат ещё раз.',502);
  }
  async result(remote){
   const path='/creations/'+remote;

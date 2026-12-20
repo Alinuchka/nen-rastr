@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {Script,runInNewContext} from 'node:vm';
 import {imageRequest} from '../request.mjs';
 import {parseIdeas} from '../ideas.mjs';
+import {coverRequest,coverResult,coverPrice} from '../flows.mjs';
 
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
@@ -42,6 +43,100 @@ function setup(t){
  t.after(()=>{globalThis.fetch=saved;db.close()});
  return {api,login,a,b,env,stats,state,job:()=>({...draft,id:crypto.randomUUID(),price:stats.price,month:period()})}
 }
+test('Cover templates only accept the two modes and the supported formats',()=>{
+ for(const aspect of ['16:9','4:3','4:5','1:1','9:16']){
+  const ready=coverRequest({flow:'ready',text:' Белый помпон ',aspect,mood:'Новогоднее',url:'ignored'});
+  const invent=coverRequest({flow:'invent',text:'Про детей',aspect,mood:'Смешное'});
+  assert.notEqual(ready.path,invent.path);
+  assert.deepEqual(ready.payload.inputs,{scena:'Белый помпон\nНастроение — Новогоднее.',format:aspect});
+  assert.deepEqual(invent.payload.inputs,{tema:'Про детей',nastroenie:'Смешное',format:aspect});
+ }
+ for(const overrides of [{flow:'__proto__'},{flow:'custom'},{aspect:'3:4'},{text:' '},{mood:{}},{text:'я'.repeat(1601)}])
+  assert.throws(()=>coverRequest({flow:'ready',text:'Да',aspect:'4:5',...overrides}));
+ assert.deepEqual(coverResult({all_terminal:false,results:[{identifier:'partial'}]}),{pending:true});
+ assert.deepEqual(coverResult({all_terminal:true,steps:[{identifier:'ref'}]}),{failed:true});
+ assert.deepEqual(coverResult({status:'failed',results:[{identifier:'partial'}]}),{failed:true});
+ assert.deepEqual(coverResult({all_terminal:true,results:[],outputs:{'output-1':{creations:[{identifier:'done'}]}}}).id,'done');
+ assert.equal(coverPrice({credits:10,certainty:'variable'},'ready'),null);
+ assert.equal(coverPrice({credits:10,certainty:'unsupported'},'invent'),null);
+ assert.equal(coverPrice({credits:10,certainty:'exact',available:false},'ready'),null);
+ assert.equal(coverPrice({credits:10,steps:[{credits:10,element_type:'image-generator'}]},'ready').estimated,false);
+});
+test('Ready cover validates, submits once, keeps recovery private and downloads the finished file',async t=>{
+ const {api,login,a,b,state,job}=setup(t),key=await login(a),other=await login(b);
+ const item={...job(),flow:'ready',aspect:'16:9',price:10};
+ const regular=globalThis.fetch;
+ let paid=0,polls=0,validated;
+ globalThis.fetch=async (url,options)=>{
+  if(url.includes('/flows/runs/')){
+   assert.ok(url.endsWith('/flows/runs/run-1'));
+   return Response.json({data:++polls===1?{all_terminal:false}:{all_terminal:true,results:[{creation_id:'final'}]}});
+  }
+  if(!url.includes('/flows/'))return regular(url,options);
+  if(url.endsWith('?dry_run=true')){
+   validated=options.body;
+   return Response.json({data:{credits:10,certainty:'exact'}});
+  }
+  assert.equal(options.body,validated);
+  assert.deepEqual(JSON.parse(validated),{inputs:{scena:draft.text,format:'16:9'}});
+  paid++;return Response.json({data:{workflow_run_identifier:'run-1'}},{status:202});
+ };
+ assert.equal((await (await api('quote',item,key)).json()).price,10);
+ assert.equal(paid,0);
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal((await api('generate',item,key)).status,409);
+ assert.equal((await api('result',item,other)).status,404);
+ assert.equal((await api('result',item,key)).status,202);
+ assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
+ assert.equal((await (await api('status',{},key)).json()).coverMode,'ready');
+ assert.equal(state.balance().remaining,4990);assert.equal(paid,1);
+});
+test('Invent checks price changes, only retries dry runs, reserves and reconciles the receipt once',async t=>{
+ const {api,login,a,state,job}=setup(t),key=await login(a);
+ const item={...job(),flow:'invent',aspect:'4:5',price:71,priceEstimated:true};
+ let paid=0,validated,charged,price=71;
+ globalThis.fetch=async (url,opts)=>{
+  if(url.startsWith('https://img.freepik.com/')){
+   assert.equal(opts.headers,undefined);
+   return new Response(new Uint8Array([255,216,255]),{headers:{'content-type':'image/jpeg'}});
+  }
+  if(url.endsWith('/flows/runs/x'))return Response.json({data:{all_terminal:true,charged_credits:charged,outputs:[{url:'https://img.freepik.com/done.jpg'}]}});
+  if(url.endsWith('?dry_run=true')){
+   if(JSON.parse(opts.body).inputs.tema)return new Response('',{status:422});
+   validated=opts.body;
+   return Response.json({data:{credits:price,certainty:'variable'}});
+  }
+  assert.equal(opts.body,validated);
+  paid++;return Response.json({data:{run_id:'x'}});
+ };
+ assert.equal((await api('generate',{...item,priceEstimated:false},key)).status,409);
+ price=73;
+ assert.equal((await (await api('generate',item,key)).json()).price,73);
+ price=null;
+ assert.equal((await api('generate',item,key)).status,409);
+ assert.equal(paid,0);
+ price=71;
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal(state.balance().remaining,4858);
+ assert.equal((await api('result',item,key)).headers.get('content-type'),'image/jpeg');
+ assert.equal(state.balance().remaining,4929);assert.equal(state.balance().estimated,true);
+ charged=62;
+ assert.equal((await api('result',item,key)).status,200);
+ charged=202;await api('result',item,key);
+ assert.equal(state.balance().remaining,4938);assert.equal(state.balance().estimated,false);
+ assert.equal(paid,1);
+});
+test('Invent checks the available team allowance including its buffer',async t=>{
+ const {api,login,a,state,job}=setup(t),key=await login(a);
+ assert.ok(state.reserve(crypto.randomUUID(),'team',4900));
+ let paid=0;
+ globalThis.fetch=async url=>{
+  if(!url.endsWith('?dry_run=true'))paid++;
+  return Response.json({credits:71,certainty:'estimated'});
+ };
+ assert.equal((await api('generate',{...job(),aspect:'1:1',flow:'invent',price:71,priceEstimated:true},key)).status,409);
+ assert.equal(state.balance().remaining,100);assert.equal(paid,0);
+});
 test('Public editor, denied API without login, revocation and logout',async t=>{
  const {api,login,env,a,b,stats,job}=setup(t);
  assert.equal((await api('generate',job())).status,401);

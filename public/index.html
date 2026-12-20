@@ -73,6 +73,42 @@ dialog:has(.lasso){width:min(720px,94vw)}
 #look:hover{background:#e5e5ff}
 #sheet,#reopenSheet{font-size:12px;min-height:24px;padding:0;margin:6px auto 0}
 #sceneLoad{min-height:33px;font-size:13px;margin-top:8px}
+.styles{padding-block:14px}.styles select{justify-content:start;padding-left:10px;background-color:var(--soft);margin:10px 0;min-height:34px}
+#looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#looks button{padding:0;min-height:0;overflow:hidden;border-radius:6px;aspect-ratio:1.55;border:1px solid #0001}
+#looks button[aria-pressed=true],#paints button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:1px}
+#looks button:hover{opacity:.83}#looks canvas{cursor:pointer;touch-action:pan-y;object-fit:contain}
+#paints{display:flex;gap:6px;align-items:center}#paints button{min-height:18px;width:18px;padding:0;border-radius:50%;box-shadow:inset 0 0 0 1px #0001}
+.styles .row:last-child{margin-top:10px}.styles #look{margin:0;padding:0 6px;font-size:12px;min-height:28px}
+@media(max-width:1050px){#paints{gap:4px}#paints button{width:15px;min-height:15px}.styles #look{padding:0 3px}}
+@media(max-width:760px){.styles{order:3}#looks{grid-template-columns:repeat(6,minmax(0,1fr))}}
+dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height:96dvh}
+#info .cutBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
+#info .cutBar button,#info .cutBar select{font-size:13px;min-height:32px;margin:0;padding:0 10px}
+#info .cutBar .on{background:#e8e8ff;color:#3733b8;border-color:#aaaafa}
+.cutView{overflow:auto;max-height:56dvh;min-height:90px;display:grid;place-items:safe center;background:#e8e9ee;border:1px solid #d5d6e0;border-radius:10px;overscroll-behavior:contain}
+.cutView .lasso{max-width:none;max-height:none;margin:0}
+#info #cutApply{min-height:38px;padding-inline:16px}
+#lasso{width:auto;min-width:32px;font-size:13px;gap:4px;padding-inline:7px}
+.bottom>.cluster:first-child{margin-right:5px}
+#cutTip{margin:8px 0 0;color:#505062}
+@media(max-width:980px){#lasso{font-size:0;gap:0}#common button,.bottom .cluster button{padding-inline:4px}}
+@media(max-width:480px){#info .cutBar button{font-size:12px;padding:0 6px}#info .cutBar select{width:100%}.cutView{max-height:48dvh}}
+#briefModes{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:12px 0 0;background:var(--soft);border-radius:11px;padding:4px}
+#briefModes button{font-size:13px;padding:0 3px;min-height:32px;color:#565660;border-radius:8px}
+#briefModes [aria-pressed=true]{color:#3734d8;background:white;box-shadow:0 1px 5px #1f22541a}
+#briefHint,#flowHint{display:block;color:#606071;text-align:left;font-size:12px;line-height:1.45;margin:8px 0}
+.story.flows #ownLabel,.story.flows .options,.story.flows #ideas{display:none}
+.flows #topic{margin:8px 0 10px;min-height:102px;font-size:14px}
+#coverMood{width:100%;margin:0 0 9px;font-size:13px;background-color:var(--soft);min-height:36px}
+.flows .model{display:flex;align-items:center;justify-content:space-between;font-size:12px;line-height:1.45;color:#5a596a;gap:5px}
+.flows .model::after{content:"2K";font-weight:650;font-size:11px;color:#403de2;background:#eeeeff;border-radius:5px;padding:2px 6px}
+.flows #generate{white-space:normal;line-height:1.3}
+.flows #generate svg{flex-shrink:0}
+.flows #cost{text-align:left}
+@media(max-width:1130px){#briefModes button{font-size:12px}.flows #generate{font-size:13px}}
+@media(max-width:980px){#briefModes button{font-size:11px}.flows #generate{font-size:12px}}
+@media(max-width:760px){#briefModes button,.flows #generate{font-size:14px}}
 </style>
 </head><body>
 <header><div class="brand"><svg id="logo" viewBox="0 0 42 42" width="36" height="36" aria-hidden="true"></svg>Растр<span>НЭН</span></div>
@@ -80,7 +116,12 @@ dialog:has(.lasso){width:min(720px,94vw)}
 <div class="gap"></div><small id="draft"></small><button id="export" data-icon="down" class="black">Скачать PNG</button></header>
 <main>
 <aside id="left">
-<section class="story"><h2>Тема коллажа</h2>
+<section class="story" id="story"><h2 id="storyTitle">Тема коллажа</h2>
+<div id="briefModes" role="group" aria-label="Как создать коллаж" hidden>
+ <button id="readyMode" aria-pressed="true">Своя идея</button>
+ <button id="inventMode" aria-pressed="false">Придумать</button>
+</div>
+<small id="briefHint" hidden></small>
 <textarea id="topic" rows="3" maxlength="1600" placeholder="Например, почему дети боятся темноты?">Почему дети так рано встают в выходные?</textarea>
 <label id="ownLabel" title="Описанный сюжет сразу отправится в Magnific без подбора других идей"><input type="checkbox" id="ownScene">У меня готовый сюжет</label>
 <div id="ideas" hidden>
@@ -91,19 +132,27 @@ dialog:has(.lasso){width:min(720px,94vw)}
   <details id="parts"><summary>Что попадёт в коллаж</summary><ol id="cutouts"></ol></details>
  </div>
 </div>
-<div class="model" title="Модель генерации">Magnific · Seedream 5.5</div>
+<select id="coverMood" aria-label="Настроение новой обложки" hidden><option value="auto">Настроение · Авто</option></select>
+<div class="model" id="model" title="Модель генерации">Magnific · Seedream 5.5</div>
 <div class="row options"><select id="count" aria-label="Число новых фото"><option value="2" selected>2 объекта</option><option value="3">3 объекта</option></select><select id="quality" aria-label="Качество генерации"><option value="low">1,5K</option><option value="medium">2K</option></select></div>
 <button id="generate" class="blue full" data-icon="spark">Подготовить промпт</button>
+<small id="flowHint" hidden></small>
 <div id="teamline"><small id="cost"></small><button class="link" id="sign" hidden>Войти по коду НЭН</button></div>
 <button class="link full" id="retry" hidden>Проверить результат</button>
 <button class="link full" id="manual" hidden>Скопировать промпт</button>
 
-<button id="look" class="full" title="Новый фон и графика без генерации. Фото и их положение сохранятся.">Сменить оформление · 0 кр.</button>
+
 <button id="sceneLoad" class="outline full" data-icon="upload">Загрузить сцену</button>
 <input type="file" id="sceneFile" accept="image/png,image/webp,image/jpeg" hidden>
 <button id="sheet" class="link">Загрузить лист вырезок</button>
 <button id="reopenSheet" class="link" hidden>Поправить границы вырезок</button>
 <input type="file" id="sheetFile" accept="image/png,image/webp" hidden>
+</section>
+<section class="styles">
+ <div class="row between"><h2>Оформление</h2><small>0 кр.</small></div>
+ <select id="mood" aria-label="Настроение коллажа" class="full"></select>
+ <div id="looks" role="group" aria-label="Варианты оформления"></div>
+ <div class="row between"><div id="paints" role="group" aria-label="Палитра оформления"></div><button id="look" title="Следующий вариант оформления без генерации">Ещё вариант ›</button></div>
 </section>
 <section class="stack"><div class="row"><h2>Слои <small id="total"></small></h2><div class="gap"></div><button id="plus" data-icon="plus" title="Добавить слой" aria-label="Добавить слой"></button></div>
 <div id="layers"></div><div class="row reorder"><button id="up" data-icon="up">Выше</button><button id="below" data-icon="downArrow">Ниже</button></div></section>
@@ -114,7 +163,7 @@ dialog:has(.lasso){width:min(720px,94vw)}
 <option value="1200x630">1200 × 630</option><option value="1366x995">1366 × 995</option><option value="1080x1350">1080 × 1350</option><option value="1080x1080">1080 × 1080</option><option value="1080x1920">1080 × 1920</option><option value="1920x1080">1920 × 1080</option></select>
 </div>
 <div id="zone"><div id="center"><div id="art"><canvas id="canvas" aria-label="Холст коллажа"></canvas><div id="box"><b></b><b></b><b></b><b></b><em title="Повернуть"></em></div></div></div></div>
-<div class="bottom"><div class="cluster" id="common"><button id="flip" data-icon="flip" title="Отразить по горизонтали"></button><button id="copy" data-icon="copy" title="Дублировать · Ctrl D"></button><button id="delete" data-icon="trash" title="Удалить · Del"></button></div><div class="gap"></div><div class="cluster"><button id="minus" data-icon="minus" title="Уменьшить"></button><button id="zoom" title="Вписать"></button><button id="more" data-icon="plus" title="Увеличить"></button><button id="fit" data-icon="fit" title="Вписать в окно"></button></div></div>
+<div class="bottom"><div class="cluster"><button id="lasso" aria-label="Лассо по всем фото" title="Выделить объект на всех видимых фото"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="9" rx="10" ry="6.8"/><ellipse cx="7" cy="15" rx="3.3" ry="2.6"/><path d="M8 17C17 24 2 24 5 19"/></svg>Лассо</button></div><div class="cluster" id="common"><button id="flip" data-icon="flip" title="Отразить по горизонтали"></button><button id="copy" data-icon="copy" title="Дублировать · Ctrl D"></button><button id="delete" data-icon="trash" title="Удалить · Del"></button></div><div class="gap"></div><div class="cluster"><button id="minus" data-icon="minus" title="Уменьшить"></button><button id="zoom" title="Вписать"></button><button id="more" data-icon="plus" title="Увеличить"></button><button id="fit" data-icon="fit" title="Вписать в окно"></button></div></div>
 <div id="busy" hidden><div class="loader"></div><strong id="stage"></strong><small id="detail"></small><button id="cancel">Остановить</button></div>
 </article>
 <aside id="right"><nav><button id="objTab" class="on">Объект</button><button id="pageTab">Холст</button></nav>
@@ -183,13 +232,13 @@ function layer(o,photo=false){
  let points=Array.isArray(o.points)?o.points.slice(0,64).map(p=>({x:numeric(p.x,.5,0,1),y:numeric(p.y,.5,0,1)})):[];
  if(points.length<3&&kind==='polygon')points=star();
  if(points.length<2&&kind==='line')points=[{x:0,y:0},{x:1,y:1}];
- return {kind,decoration:!photo&&!!o.decoration,motif:String(o.motif||'').slice(0,20),keepColor:photo&&!!o.keepColor,name:String(o.name||'Слой').slice(0,60),prompt:String(o.prompt||'').slice(0,2200),x:numeric(o.x,.5,-.5,1.5),y:numeric(o.y,.5,-.5,1.5),h:numeric(o.h,.58,.04,2.4),w:numeric(o.w,.4,.02,2.4),angle:numeric(o.angle,0,-180,180),color:col(o.color,palette[2]),tint:col(o.tint,'none'),outline:numeric(o.outline,photo?10:0,0,32),contrast:numeric(o.contrast,8,-70,80),light:numeric(o.light,2,-50,50),strength:numeric(o.strength,photo?100:38,0,150),points,hidden:!!o.hidden,flip:!!o.flip,src:photo?o.src:undefined};
+ return {kind,decoration:!photo&&!!o.decoration,motif:String(o.motif||'').slice(0,20),cover:photo&&!!o.cover,keepColor:photo&&!!o.keepColor,name:String(o.name||'Слой').slice(0,60),prompt:String(o.prompt||'').slice(0,2200),x:numeric(o.x,.5,-.5,1.5),y:numeric(o.y,.5,-.5,1.5),h:numeric(o.h,.58,.0001,2.4),w:numeric(o.w,.4,.0001,2.4),angle:numeric(o.angle,0,-180,180),color:col(o.color,palette[2]),tint:col(o.tint,'none'),outline:numeric(o.outline,photo?10:0,0,32),contrast:numeric(o.contrast,8,-70,80),light:numeric(o.light,2,-50,50),strength:numeric(o.strength,photo?100:38,0,150),points,hidden:!!o.hidden,flip:!!o.flip,src:photo?o.src:undefined};
 }
 function fromPlan(plan,sources,w,h,topic){
  const shapes=plan.shapes.slice(0,6).map(s=>({...s,decoration:true})),back=shapes.filter(x=>!x.front),front=shapes.filter(x=>x.front);
  const photos=plan.photos.map((p,i)=>{const a=layer({...p,src:sources[i]},true),m=images.get(a.src);
- a.h=Math.min(a.h,(w<h?.93:.72)*w/h*m.height/m.width);
- a.x=clamp(a.x,.1,.9);a.y=clamp(a.y,.12,.88);
+ if(!p.keepWhole)a.h=Math.min(a.h,(w<h?.93:.72)*w/h*m.height/m.width);
+ if(!p.keepWhole){a.x=clamp(a.x,.1,.9);a.y=clamp(a.y,.12,.88)}
  if(!p.keepWhole&&a.h>.66 && a.y>.475 && a.y+a.h/2<1.02)a.y=1.025-a.h/2;
  return a});
  return {version:1,w,h,topic,variant:plan.variant??0,name:String(plan.name||'Коллаж').slice(0,64),bg:col(plan.bg),...defaults,layers:[...back.map(s=>layer(s)),...photos,...front.map(s=>layer(s))]};
@@ -279,6 +328,7 @@ function raster(l){
    const screen=clamp((v-.5)*1.32+dot+.5,0,1);
    v=clamp(v+power*1.18*(screen-v)*(.23+.77*4*v*(1-v)),0,1);
    const lum=.299*p[j]+.587*p[j+1]+.114*p[j+2];
+   if(l.keepColor&&!tint&&!power&&!l.contrast&&!l.light)continue;
    for(let z=0;z<3;z++)p[j+z]=tint?(v<.55?tint[z]*v/.55:tint[z]+(255-tint[z])*(v-.55)/.45):v*255+(l.keepColor?(p[j+z]-lum)*1.12:0)
   }else for(let z=0;z<3;z++)p[j+z]+=dot*power*220;
  }
@@ -381,12 +431,17 @@ function properties(){
  head.append(thumb(l),nm);s.append(head);
  let text=el('textarea');text.rows=2;text.id='replacement';text.maxLength=1800;text.placeholder='Чем заменить? Например, чашкой кофе';text.setAttribute('aria-label','Описание замены');text.value=l.prompt;
  const replace=btn(team.connected?priceLabel('Заменить'):'Промпт для замены','spark','replace full',()=>generate('replace',text.value));
- replace.id="replaceTeam";s.append(text,replace,btn('Загрузить своё фото','upload','link',()=>upload(false)));
- if(l.kind==='photo')s.append(btn('Разделить слой',null,'outline full mt',()=>separateLayer(l)));
+ if(l.cover){
+  s.append(el('small','sub','Цельная обложка. Выделите деталь лассо, чтобы двигать её отдельно.'));
+ }else{
+  replace.id="replaceTeam";s.append(text,replace)
+ }
+ s.append(btn('Загрузить своё фото','upload','link',()=>upload(false)));
+ if(l.kind==='photo')s.append(btn('Лассо · разделить слой',null,'outline full mt',()=>separateLayer(l)));
  s=section(out,'Положение');
- range(s,'Размер',l,'h',5,200,'%',100,old=>{if(l.kind!=='photo')l.w=clamp(l.w*l.h/old,.015,2.4);limitSize(l)});
+ range(s,'Размер',l,'h',5,200,'%',100,old=>{if(l.kind!=='photo')l.w*=l.h/old;limitSize(l)});
  range(s,'Поворот',l,'angle',-180,180,'°');
- if(l.kind!=='photo')range(s,'Ширина',l,'w',3,220,'%',100);
+ if(l.kind!=='photo')s.append(el('small','sub','Пропорции фигуры сохраняются.'));
  s=section(out,l.kind==='photo'?'Обработка фото':'Цвет фигуры');
  if(l.kind!=='photo')swatches(s,l,'color');
  range(s,'Белая обводка',l,'outline',0,30,' px');
@@ -404,7 +459,7 @@ function pagePanel(){
  range($('paper'),'Зерно',doc,'grain',0,30);range($('paper'),'Свет по центру',doc,'shade',0,35,'%')
 }
 function refresh(){
- painted.clear();historyButtons();fit();paint();pagePanel();properties();changeTab(idx<0?'page':mode);
+ painted.clear();historyButtons();fit();paint();stylePicker();pagePanel();properties();changeTab(idx<0?'page':mode);
  const used=new Set([doc,...undo.map(s=>s.doc),...redo.map(s=>s.doc)].flatMap(d=>d.layers.map(l=>l.src)));
  for(const src of images.keys())if(!used.has(src))images.delete(src)
 }
@@ -414,8 +469,9 @@ function loadControls(){
 }
 function insert(l){if(doc.layers.length>=24)return notice('Максимум 24 слоя');remember();doc.layers.push(l);idx=doc.layers.length-1;editing=true;mode='obj';refresh()}
 function reorder(i,j){if(i<0||j<0||j>=doc.layers.length||!doc.layers[i]||i===j)return;remember();doc.layers.splice(j,0,doc.layers.splice(i,1)[0]);idx=j;mode='obj';layers();redraw();properties();changeTab('obj')}
-function limitSize(l){const {w,h}=dims(l),ratio=Math.max(w/doc.w/2.5,h/doc.h/2,Math.hypot(w,h)/3400,1);l.h/=ratio;if(l.kind!=='photo')l.w/=ratio}
+function limitSize(l){const {w,h}=dims(l),ratio=Math.max(w/doc.w/2.4,h/doc.h/2,Math.hypot(w,h)/3400,1);l.h/=ratio;if(l.kind!=='photo')l.w/=ratio}
 $('topic').oninput=e=>{doc.topic=e.target.value;syncIdeas();scheduleDraft()};
+$('topic').onchange=()=>{if(validTheme(doc.mood)==='auto')stylePicker()};
 $('objTab').onclick=()=>{editing=true;changeTab('obj')};$('pageTab').onclick=()=>changeTab('page');
 $('reset').onclick=()=>{remember();Object.assign(doc,defaults);refresh()};
 $('up').onclick=()=>reorder(idx,idx+1);$('below').onclick=()=>reorder(idx,idx-1);
@@ -423,13 +479,86 @@ $('flip').onclick=()=>{let l=active();if(l){remember();l.flip=!l.flip;redraw(l)}
 $('delete').onclick=()=>{if(!active())return;remember();doc.layers.splice(idx,1);idx=Math.min(idx,doc.layers.length-1);refresh()};
 $('copy').onclick=()=>{let l=active();if(l)insert({...l,x:Math.min(.95,l.x+.035),y:Math.min(.95,l.y+.04),name:l.name+' · копия'})};
 $('undo').onclick=()=>restore(undo,redo);$('redo').onclick=()=>restore(redo,undo);
+// Preserve one common coordinate system for the action. Never progressively
+// re-fit yesterday's crop. Rebase after a drag, rotation, cut, or layer edit.
+const pose=l=>({x:l.x,y:l.y,w:l.w,h:l.h,angle:l.angle,outline:l.outline});
+function layoutKey(d){
+ return JSON.stringify([d.w,d.h,d.layers.map(l=>[l.kind,l.motif,l.decoration,l.hidden,l.flip,pose(l),l.kind==='photo'&&images.get(l.src)?.width/images.get(l.src)?.height])])
+}
+function validLayout(d,a){
+ return a&&a.key===layoutKey(d)&&[a.w,a.h].every(v=>Number.isInteger(v)&&v>=300&&v<=2400)&&Array.isArray(a.layers)&&a.layers.length===d.layers.length&&
+  a.layers.every(p=>p&&[p.x,p.y,p.w,p.h,p.angle,p.outline].every(Number.isFinite)&&Math.abs(p.x)<3&&Math.abs(p.y)<3&&p.w>0&&p.h>0&&p.w<=4&&p.h<=3&&Math.abs(p.angle)<=180&&p.outline>=0&&p.outline<=32)
+}
+function reframe(d,w,h){
+ if(!validLayout(d,d.layout))d.layout={w:d.w,h:d.h,layers:d.layers.map(pose)};
+ const a=d.layout,W=a.w,H=a.h;
+ d.w=w;d.h=h;
+ if(d.layers.length===1&&d.layers[0].cover&&(w!==W||h!==H)){
+  const l=d.layers[0],m=images.get(l.src);
+  if(m&&l.angle===0){
+   l.x=l.y=.5;l.h=coverHeight(m,w,h);
+   d.layout={...a,key:layoutKey(d)};return
+  }
+ }
+ if(w===W&&h===H){
+  d.layers.forEach((l,i)=>Object.assign(l,a.layers[i]));
+  d.layout={...a,key:layoutKey(d)};return
+ }
+ const short=Math.min(w,h)/Math.min(W,H);
+ const items=d.layers.map((l,i)=>{
+  const p=a.layers[i],m=l.kind==='photo'&&images.get(l.src),bw=m?p.h*H*m.width/m.height:p.w*W,bh=p.h*H;
+  const c=Math.abs(Math.cos(rad(p.angle))),s=Math.abs(Math.sin(rad(p.angle)));
+  return {l,p,bw,bh,x:p.x*W,y:p.y*H,rx:(c*bw+s*bh)/2+p.outline,ry:(s*bw+c*bh)/2+p.outline}
+ });
+ const visible=items.filter(t=>!t.l.decoration&&!t.l.hidden);
+ const main=visible.length?visible:items.filter(t=>!t.l.decoration);
+ let k=short,cx=W/2,cy=H/2,tx=w/2,ty=h/2,bottom=h*.89;
+ if(main.length){
+  const L=Math.min(...main.map(t=>t.x-t.rx)),R=Math.max(...main.map(t=>t.x+t.rx));
+  const T=Math.min(...main.map(t=>t.y-t.ry)),B=Math.max(...main.map(t=>t.y+t.ry));
+  const sw=R-L,sh=B-T;
+  cx=(L+R)/2;cy=(T+B)/2;
+  const fill=clamp(Math.max(sw/W,sh/H),.72,.96);
+  k=Math.min(w/sw,h/sh)*fill;
+  const shift=(n,span,original)=>clamp((n-.5)*span,Math.min(0,-span*.48+original*k/2),Math.max(0,span*.48-original*k/2));
+  tx+=shift(cx/W,w,sw);
+  ty+=shift(cy/H,h,sh);
+  if(h>w*1.25&&d.layers.some(l=>l.decoration&&['drift','steps'].includes(l.motif)))
+   ty=Math.min(.59*h,.97*h-sh*k/2);
+  bottom=ty+sh*k/2
+ }
+ for(const {l,p,bw,bh,x,y} of items){
+  let factor=k;
+  if(!l.decoration){
+   l.x=(tx+(x-cx)*k)/w;l.y=(ty+(y-cy)*k)/h
+  }else{
+   // Patterns are laid out afresh. Each individual mark is drawn in square pixels.
+   const field=['snow','dots','rain','confetti','grid','sparkles'].includes(l.motif);
+   if(field){Object.assign(l,p);l.outline=Math.round(clamp(p.outline*short,0,32));continue}
+   factor=short;
+   if(['split','beam','torn','drift','steps','wave','rays','stripe','paper'].includes(l.motif)&&p.w>=.96)
+    factor=Math.max(w/W,short);
+   if(l.kind==='ellipse'&&l.name==='Тень на бумаге'){
+    factor=k;l.x=tx/w;l.y=clamp(bottom/h-.02,.1,.97)
+   }else if(p.w>=.96&&['drift','torn','steps'].includes(l.motif)){
+    l.y=1-(1-p.y)*H*factor/h
+   }
+  }
+  factor=Math.min(factor,2.38*w/bw,1.98*h/bh,3350/Math.hypot(bw,bh));
+  l.h=bh*factor/h;
+  if(l.kind!=='photo')l.w=bw*factor/w;
+  l.outline=Math.round(clamp(p.outline*factor,0,32))
+ }
+ d.layout={...a,key:layoutKey(d)}
+}
 $('format').onchange=e=>{
- remember();let old=doc.w/doc.h;[doc.w,doc.h]=e.target.value.split('x').map(Number);
- for(const l of doc.layers){
- if(l.kind==='photo'){let h=l.h;l.h=Math.min(h,.95*doc.w/doc.h*images.get(l.src).height/images.get(l.src).width);if(l.y+h/2>=1&&h>.65)l.y=1.02-l.h/2}
- else if(l.kind==='ellipse')l.w=clamp(l.w*old*doc.h/doc.w,.05,2);
- limitSize(l)}
- zoom=1;refresh()
+ const [w,h]=e.target.value.split('x').map(Number);
+ if(w===doc.w&&h===doc.h)return;
+ remember();reframe(doc,w,h);zoom=1;refresh();
+ if(doc.layers.length===1&&doc.layers[0].cover){
+  const {w:pw,h:ph}=dims(doc.layers[0]);
+  if(pw<w-1||ph<h-1)notice('Обложка вписана без растяжения. Для новой композиции выберите «Создать».')
+ }
 };
 function zoomTo(k){zoom=clamp(k,.45,4);fit();let z=$('zone');z.scrollTo((z.scrollWidth-z.clientWidth)/2,(z.scrollHeight-z.clientHeight)/2)}
 $('fit').onclick=$('zoom').onclick=()=>zoomTo(1);$('more').onclick=()=>zoomTo(zoom*1.25);$('minus').onclick=()=>zoomTo(zoom/1.25);
@@ -457,7 +586,7 @@ art.onpointermove=e=>{
  if(!drag.changed){if(Math.hypot(x-drag.x,y-drag.y)<2)return;remember();drag.changed=true}
  if(type==='B'){
  let f=clamp(Math.hypot(x-ax,y-ay)/Math.max(1,Math.hypot(drag.x-ax,drag.y-ay)),.05/s.h,2/s.h);
- l.h=s.h*f;if(l.kind!=='photo')l.w=clamp(s.w*f,.02,2.4);limitSize(l);redraw(l)
+ l.h=s.h*f;if(l.kind!=='photo')l.w=s.w*f;limitSize(l);redraw(l)
  }else if(type==='EM'){
  let a=s.angle+(Math.atan2(y-ay,x-ax)-Math.atan2(drag.y-ay,drag.x-ax))*180/Math.PI;
  l.angle=Math.round(((e.shiftKey?Math.round(a/15)*15:a)+540)%360-180);redraw(l)
@@ -483,6 +612,52 @@ const number=n=>n.toLocaleString('ru-RU');
 const setText=(button,text)=>{if(button)button.lastChild.textContent=text};
 const prices={low:25,medium:40};
 const priceLabel=label=>label+' · '+number(prices[$('quality').value])+' кр.';
+const coverPrices={ready:{price:10,priceEstimated:false},invent:{price:71,priceEstimated:true}};
+function switchBrief(next){
+ if(job||!team.collageFlows||next===doc.flow)return;
+ const previous=$('topic').value;
+ doc.topic=doc.otherBrief??previous;
+ doc.otherBrief=previous;doc.flow=next;
+ $('topic').value=doc.topic;
+ cost();scheduleDraft();$('topic').focus()
+}
+$('readyMode').onclick=()=>switchBrief('ready');
+$('inventMode').onclick=()=>switchBrief('invent');
+$('coverMood').onchange=()=>{doc.coverMood=validTheme($('coverMood').value);scheduleDraft()};
+function coverControls(){
+ const first=!doc.flow;
+ if(first){
+  doc.flow='ready';
+  if(doc.topic===$('topic').defaultValue&&!doc.layers.some(l=>l.cover)){
+   doc.topic='';$('topic').value=''
+  }
+ }
+ const invent=doc.flow==='invent',mood=$('coverMood'),price=coverPrices[doc.flow];
+ $('story').classList.add('flows');
+ $('storyTitle').textContent='Создать коллаж';
+ $('briefModes').hidden=$('briefHint').hidden=mood.hidden=false;
+ $('readyMode').setAttribute('aria-pressed',String(!invent));
+ $('inventMode').setAttribute('aria-pressed',String(invent));
+ $('briefHint').textContent=invent?'Введите тему или заголовок. Арт-директор выберет одну из трёх идей.':'Опишите, кто в кадре, что происходит и какие детали нужно сохранить.';
+ $('topic').placeholder=invent?'Почему дети рано встают в выходные?':'Ребёнок смотрит снизу вверх на красную шапку с помпоном на кухонном столе. Рядом печенье.';
+ $('topic').setAttribute('aria-label',invent?'Тема или заголовок':'Описание сцены');
+ if(mood.options.length===1)for(const [key,name] of Object.entries(themeNames))mood.add(new Option(name,key));
+ mood.value=validTheme(doc.coverMood);
+ $('ideas').hidden=true;$('manual').hidden=true;
+ setText($('sceneLoad'),'Загрузить коллаж');
+ $('model').textContent='Magnific · Muse Image 2';
+ const estimate=(price.priceEstimated?'≈ ':'')+number(price.price)+' кр.';
+ setText($('generate'),team.connected?'Создать · '+estimate:'Войти по коду НЭН');
+ $('flowHint').hidden=team.connected&&!price.priceEstimated;
+ $('flowHint').textContent=team.connected?'Цена зависит от длины текста. На время работы резервируем '+number(price.price*2)+' кр.':'Одна обложка · '+estimate;
+ $('cost').textContent=team.connected?'Осталось '+(team.estimated?'≈ ':'')+number(team.remaining)+' из '+number(team.limit)+' кр.':'Для генерации нужен код команды';
+ $('sign').hidden=!team.connected;
+}
+function coverPayload(text){
+ const mood=themeNames[validTheme(doc.coverMood)]||'';
+ const aspect=doc.w===1080&&doc.h===1350?'4:5':sceneAspect();
+ return {flow:doc.flow,text,mood,aspect}
+}
 const ideaKey=()=>JSON.stringify([$('topic').value.trim(),+$('count').value,!!$('ownScene').checked]);
 let choices=[],choiceIndex=0,choiceKey='',thinking=null;
 function currentIdea(){
@@ -537,6 +712,7 @@ function cost(){
  $('retry').hidden=!(live&&(lastRequest||team.latestId));
  $('retry').textContent=lastRequest?'Проверить результат':'Открыть последний результат';
  $('retry').title='Загрузить без повторной оплаты по вашему коду НЭН';
+ if(team.collageFlows)coverControls()
 }
 async function api(action,data={},signal){
  const res=await fetch('/api/'+action,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
@@ -544,10 +720,13 @@ async function api(action,data={},signal){
  if(res.ok&&res.headers.get('content-type')?.startsWith('image/'))return res.blob();
  if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Сервис генерации недоступен.');
  const result=await res.json();
- if(res.status===401){team={enabled:true,connected:false};lastRequest=null;cost()}
+ if(res.status===401){team={enabled:true,connected:false,collageFlows:team.collageFlows};lastRequest=null;cost()}
  if(!res.ok){
   if(action==='generate'&&res.status===409&&result.connected){
-   if(Number.isSafeInteger(result.price)&&result.price>0)prices[data.quality]=result.price;
+   if(Number.isSafeInteger(result.price)&&result.price>0){
+    if(data.flow)coverPrices[data.flow]={price:result.price,priceEstimated:!!result.priceEstimated};
+    else prices[data.quality]=result.price
+   }
    team=result;cost()
   }
   throw Object.assign(Error(result.error||'Ошибка подключения к НЭН.'),{rejected:true,plannerUnavailable:action==='ideas'&&[429,503].includes(res.status)})
@@ -586,6 +765,10 @@ $('retry').onclick=()=>{
  if(team.latestId)return runTeam({id:team.latestId,action:'recover',project:doc,payload:{}},true);
 };
 function startTeam(action,text){
+ if(action==='scene'&&team.collageFlows){
+  const payload=coverPayload(text);
+  return runTeam({action:'cover',payload,id:crypto.randomUUID(),project:doc,...coverPrices[payload.flow],month:team.month},false)
+ }
  const count=action==='scene'?+$('count').value:1,quality=$('quality').value;
  const payload={text,count,quality,aspect:sceneAspect(),direct:action==='scene'&&!!$('ownScene').checked};
  return runTeam({action,payload,id:crypto.randomUUID(),target:active(),project:doc,price:prices[quality],month:team.month},false)
@@ -596,7 +779,7 @@ async function runTeam(ctx,resume){
  const control=new AbortController();job=control;
  const signal=control.signal;
  let sent=resume;
- $('stage').textContent=resume?'Загружаем результат из Magnific':'Создаём вырезки в Magnific';
+ $('stage').textContent=resume?'Загружаем результат из Magnific':action==='cover'?'Готовим обложку в Magnific':'Создаём вырезки в Magnific';
  $('detail').textContent=resume?'Повторная загрузка не расходует кредиты.':'Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
  $('cancel').textContent='Не ждать';
  $('cancel').onclick=()=>control.abort();
@@ -621,22 +804,22 @@ async function runTeam(ctx,resume){
     }
    }
    signal.throwIfAborted();
-   $('stage').textContent='Создаём изображение в Magnific';
+   $('stage').textContent=payload.flow==='invent'?'Подбираем идею и собираем коллаж':payload.flow?'Собираем коллаж по вашей идее':'Создаём изображение в Magnific';
    $('detail').textContent='Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
    $('cancel').textContent='Не ждать';
    sent=true;
    const previous=lastRequest;
    lastRequest=ctx;
-   try{team=await api('generate',{id,...payload,price,month},signal)}
+   try{team=await api('generate',{id,...payload,price,month,priceEstimated:ctx.priceEstimated},signal)}
    catch(e){if(e.rejected&&team.connected)lastRequest=previous;throw e}
    cost()
   }
-  for(let n=0;n<65;n++){
+  for(let n=0;n<(action==='cover'||action==='recover'?120:65);n++){
    if(n>0)await new Promise(ok=>setTimeout(ok,3000));
    signal.throwIfAborted();
    const img=await api('result',{id},signal);
    if(img.pending)continue;
-   if(!(img instanceof Blob)||img.size>18000000)throw Error('Проверьте размер вырезки в Magnific.');
+   if(!(img instanceof Blob)||img.size>18000000)throw Error('Проверьте размер изображения в Magnific.');
    const src=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(img)});
    signal.throwIfAborted();
    lastRequest=null;
@@ -644,13 +827,14 @@ async function runTeam(ctx,resume){
    try{
     if(ctx.project!==doc||action==='replace'&&dest<0)throw Error('Проект изменился. Скачайте результат и загрузите его в нужный макет.');
     if(action==='recover')await previewRecovered(src,img);
+    else if(action==='cover')await openCover(src,text,payload.flow);
     else if(action==='scene')await composeScene(src,count,text,payload.idea);
     else{
      const part=await trim(src,true);
      if(action==='replace'){remember();swap(dest,part,text,'Новая вырезка');refresh()}
      else{const layerItem=layer({name:'Новая вырезка',src:part,h:.5,prompt:text},true);limitSize(layerItem);insert(layerItem)}
     }
-   }catch(e){const panel=modal('Исходник из Magnific');panel.append(el('p','',e.message),btn('Скачать исходник','down','blue full',()=>save(img,img.type==='image/png'?'-sheet.png':'-sheet.webp')))}
+   }catch(e){const panel=modal('Исходник из Magnific');panel.append(el('p','',e.message),btn('Скачать исходник','down','blue full',()=>save(img,imageExtension(img))))}
    return
   }
   notice('Изображение ещё готовится. Нажмите «Проверить результат», чтобы продолжить без новой оплаты.')
@@ -667,10 +851,33 @@ async function runTeam(ctx,resume){
  }
 }
 
+const imageExtension=img=>img.type==='image/jpeg'?'.jpg':img.type==='image/png'?'.png':'.webp';
+function coverHeight(im,w,h){
+ // Crop only a narrow margin. On a large aspect change keep the entire scene.
+ const scale=(w/h)/(im.width/im.height);
+ return scale>=.91&&scale<=1.1?Math.max(1,scale):Math.min(1,scale)
+}
+async function openCover(src,text,flow){
+ const im=await decode(src),{w,h}=doc;
+ const focus=layer({name:'Коллаж НЭН',src,keepColor:true,cover:true,outline:0,contrast:0,light:0,strength:0,h:coverHeight(im,w,h)},true);
+ const next={version:1,w,h,topic:text,flow,otherBrief:doc.otherBrief,coverMood:doc.coverMood,
+  name:text.slice(0,60)||'Обложка НЭН',bg:'#252527',...defaults,grain:0,shade:0,layers:[focus]};
+ remember();doc=next;idx=0;mode='obj';editing=false;zoom=1;
+ loadControls();refresh();notice('Коллаж готов. Можно скачать PNG или выделить деталь лассо.')
+}
 // Existing jobs have no stored prompts or layer references. Use the same
 // aspect ratios as imageRequest and always preview before modifying a draft.
 async function previewRecovered(src,img){
  const im=await decode(src),ratio=im.width/im.height;
+ if(team.coverMode){
+  const flow=team.coverMode;
+  const panel=modal('Последняя обложка'),view=el('img');
+  view.src=src;view.alt='Цельный коллаж';view.style.cssText='max-width:100%;max-height:44vh;display:block;margin:auto';
+  panel.append(view,btn('Открыть на холсте',null,'blue full mt',async()=>{
+   await openCover(src,$('topic').value.trim(),flow);$('modal').close()
+  }),btn('Скачать исходник','down','outline full mt',()=>save(img,imageExtension(img))));
+  return
+ }
  if(team.sceneCount){
   const panel=modal('Последняя сцена'),view=el('img');
   view.src=src;view.alt='Готовый сюжет';view.style.cssText='max-width:100%;max-height:40vh;display:block;margin:auto';
@@ -697,14 +904,16 @@ async function previewRecovered(src,img){
 }
 
 $('ownScene').onchange=$('count').onchange=$('quality').onchange=cost;
-$('look').onclick=restyle;
+$('look').onclick=()=>restyle();
+$('lasso').onclick=()=>separateLayer();
 $('sceneLoad').onclick=()=>{$('sceneFile').value='';$('sceneFile').click()};
 $('sceneFile').onchange=async e=>{
  const file=e.target.files[0];if(!file||job)return;
  try{
   if(file.size>18000000)throw Error('Максимальный размер — 18 МБ.');
   const src=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(file)});
-  await composeScene(src,+$('count').value,$('topic').value.trim()||'Новый коллаж',currentIdea())
+  if(team.collageFlows)await openCover(src,$('topic').value.trim(),doc.flow);
+  else await composeScene(src,+$('count').value,$('topic').value.trim()||'Новый коллаж',currentIdea())
  }catch(e){notice(e.message)}
 };
 function manual(action,text){
@@ -728,12 +937,14 @@ function motif(g,l,w,h){
  const shape=l.motif;
  g.save();g.scale(w/100,h/100);
  const fill=path=>g.fill(new Path2D(path));
- const point=(x,y,r)=>{
+ const mark=(x,y)=>{g.save();g.translate(x,y);const u=Math.min(w,h);g.scale(u/w,u/h)};
+  const point=(x,y,r)=>{
+   mark(x,y);x=y=0;
   g.beginPath();
   for(let i=0;i<8;i++){const a=i*Math.PI/4,d=i%2?r*.21:r;g.lineTo(x+Math.cos(a)*d,y+Math.sin(a)*d)}
-  g.closePath();g.fill()
+  g.closePath();g.fill();g.restore()
  };
- const disk=(x,y,r)=>{g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()};
+ const disk=(x,y,r)=>{mark(x,y);g.beginPath();g.arc(0,0,r,0,Math.PI*2);g.fill();g.restore()};
  const stroke=(path,size)=>{g.lineWidth=size;g.lineCap='round';g.lineJoin='round';g.stroke(new Path2D(path))};
  if(shape==='drift')fill('M0 29 Q20 6 46 28 T100 8 L100 100 H0 Z');
  if(shape==='snow'){
@@ -761,10 +972,74 @@ function motif(g,l,w,h){
  if(shape==='dots')for(let y=0;y<6;y++)for(let x=0;x<8;x++)disk(4+x*12.7+(y%2?4:0),6+y*17,3.1);
  if(shape==='paper')fill('M0 0 H100 V100 H0Z');
  if(shape==='wave')stroke('M0 67 Q12 4 25 45 T50 46 T75 46 T100 41',9);
+  if(shape==='sparkles'||shape==='rain'||shape==='confetti'){
+  let seed=217;const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(let i=0;i<42;i++){
+   const x=rand()*100,y=rand()*100;
+   if(shape==='sparkles'){point(x,y,1+rand()*2.9);continue}
+   mark(x,y);
+   if(shape==='rain'){
+    g.rotate(.25);g.fillRect(0,0,.49,3+rand()*9)
+   }else{
+    g.rotate(rand()*Math.PI);
+    if(i%3===0)fill('M-3 -1 Q-1 -3 1 -1 T5 -1 L5 1 Q3 3 1 1 T-3 1Z');
+    else g.fillRect(-.85,-1.9,1.7,3.8)
+   }
+   g.restore()
+  }
+ }
+ if(shape==='grid'){
+  const size=Math.max(2,Math.min(w,h)/9),stepX=100*size/w,stepY=100*size/h;
+  for(let x=0;x<100;x+=stepX)g.fillRect(x,0,stepX*.03,100);
+  for(let y=0;y<100;y+=stepY)g.fillRect(0,y,100,stepY*.03)
+ }
+ if(shape==='rays'){
+  for(let i=0;i<16;i++){g.save();g.translate(50,50);g.rotate(i*Math.PI/8);fill('M0 0 L-4 -50 L4 -50Z');g.restore()}
+ }
+ if(shape==='flower'){
+  for(let i=0;i<10;i++){g.save();g.translate(50,50);g.rotate(i*Math.PI/5);g.beginPath();g.ellipse(0,-24,11,26,0,0,2*Math.PI);g.fill();g.restore()}
+  disk(50,50,18)
+ }
+ if(shape==='burst'){
+  g.beginPath();for(let i=0;i<26;i++){const a=i*Math.PI/13,r=i%2?29:48+2*Math.cos(i*2);g.lineTo(50+r*Math.cos(a),50+r*Math.sin(a))}g.closePath();g.fill()
+ }
+ if(shape==='smile'){
+  disk(29,30,6);disk(71,30,6);stroke('M11 54 C20 94 79 94 89 54',7)
+ }
+ if(shape==='leaf'){
+  fill('M10 92 Q-4 17 95 4 Q97 96 10 92Z');
+  g.globalCompositeOperation='destination-out';stroke('M6 97 L74 24 M39 61 L38 35 M54 45 L77 44',3)
+ }
+ if(shape==='cloud'){disk(24,56,22);disk(48,43,29);disk(72,52,22);disk(85,64,14);g.fillRect(22,51,63,27)}
+ if(shape==='arch')fill('M4 100 V47 A46 46 0 0 1 96 47 V100Z');
+ if(shape==='stamp'){
+  g.fillRect(1,1,98,98);g.globalCompositeOperation='destination-out';
+  for(let i=0;i<=100;i+=8.33){disk(i,0,3);disk(i,100,3);disk(0,i,3);disk(100,i,3)}
+ }
+ if(shape==='bow'){
+  fill('M50 46 Q-6 -13 3 37 Q4 66 44 53 L17 95 L34 90 L38 100 L50 58 L66 100 L72 88 L88 93 L56 52 Q97 73 97 30 Q94 -1 50 46Z')
+ }
+ if(shape==='bell'){
+  fill('M4 80 Q16 65 18 42 Q19 9 50 9 Q81 9 82 42 Q84 64 96 80Z');disk(50,84,11);disk(50,10,9)
+ }
+ if(shape==='zig')stroke('M3 53 L19 24 L34 71 L52 27 L69 74 L84 23 L97 55',6);
+ if(shape==='tear')fill('M50 1 Q14 53 14 65 A36 34 0 0 0 86 65 Q86 51 50 1Z');
+ if(shape==='stripe')for(let i=0;i<8;i++)g.fillRect(0,i*13,100,6);
  if(shape==='ring'){g.beginPath();g.arc(50,50,45,0,2*Math.PI);g.lineWidth=7;g.stroke()}
  g.restore()
 }
+const themeNames={holiday:'Новогоднее',quiet:'Грустное',play:'Весёлое',comic:'Смешное',warm:'Нежное',calm:'Спокойное',loud:'Напряжённое',dream:'Сказочное',night:'Ночное',party:'Праздничное',school:'Школьное',talk:'Разговорное',summer:'Летнее',autumn:'Осеннее',minimal:'Минимализм'};
+const validTheme=v=>Object.hasOwn(themeNames,v)?v:'auto';
+const schemeCount=6;
 const themes={
+ comic:[['#ffdb25','#fe6339','#222132'],['#ff6458','#ffd635','#252527'],['#6950d9','#ff9fc6','#fff178']],
+ calm:[['#c5dadb','#618a91','#fffae7'],['#e1e4ff','#8681ae','#fff9ec'],['#2c4347','#76ada4','#f4e4b7']],
+ dream:[['#633ab0','#e899ff','#ffe999'],['#202552','#8f88ff','#fccaff'],['#f5b5e3','#8965de','#fff4ba']],
+ summer:[['#0b9287','#ffdb39','#f8f6dd'],['#ff7b40','#ffe879','#245764'],['#95d5fb','#fff6bf','#05946d']],
+ autumn:[['#993e33','#ffbb48','#fde1ba'],['#fec47c','#cb5539','#544144'],['#464738','#ff853f','#fed787']],
+ party:[['#ff559a','#ffdf1e','#fff2bc'],['#5049da','#ff773e','#fff765'],['#231e35','#fd51a8','#86ffde']],
+ minimal:[['#f4f4f7','#26272b','#fb6b49'],['#242328','#f1ede7','#ffa8c6'],['#ede9f4','#837593','#333444']],
+
  holiday:[['#12604b','#ff554f','#ffedd3'],['#ba2e3b','#00654d','#fff3d4'],['#152f37','#17a371','#ffd65c']],
  quiet:[['#312d39','#96869f','#ffccda'],['#897b8e','#302937','#f7d8cb'],['#2a2a30','#6b7baf','#c4c6ff']],
  night:[['#202036','#707ffc','#ffdc5a'],['#514982','#25253c','#fff0ad']],
@@ -776,18 +1051,24 @@ const themes={
 };
 function sceneTheme(text){
  const t=text.toLowerCase().replace(/ё/g,'е');
- if(/смерт|умер|утрат|скорб|горев|насили|потер[ья]|травл|буллинг|онколог|депресс|выкидыш|развод|болезн|умира|похорон/.test(t))return 'quiet';
+ if(/груст|печал|тоск[аиу]|одиночест|смерт|умер|утрат|скорб|горев|насили|потер[ья]|травл|буллинг|онколог|депресс|выкидыш|развод|болезн|умира|похорон/.test(t))return 'quiet';
  if(/новогод|нов(ый|ому|ом|ого|ым)\s+год|рождеств|дед[ау]?\s+мороз|елк[уаие]|елоч|снегур|курант|санта|christmas|new year|шапк.{0,30}помпон/.test(t))return 'holiday';
- if(/ноч[ьи]|темнот|сновид|кошмар|засып|уснуть|бессон|лун[аеы]|сон\b/.test(t))return 'night';
+ if(/смешн|шутк|хохо|мемы|анекдот|сме[хш]/.test(t))return 'comic';
+  if(/осенн|осень|листопад/.test(t))return 'autumn';
+  if(/летн|лето(?!м?п)|пляж|море|загар/.test(t))return 'summer';
+  if(/день рождения|праздник|вечеринк|юбиле/.test(t))return 'party';
+  if(/сказк|волшеб|мечта/.test(t))return 'dream';
+  if(/ноч[ьи]|темнот|сновид|кошмар|засып|уснуть|бессон|лун[аеы]|сон\b/.test(t))return 'night';
  if(/крич|крик|ссор|бесит|истерик|гнев|страх|стресс|конфликт|выгор|злост|злит|опасн|тревог|перегруз/.test(t))return 'loud';
  if(/школ|класс|учеб|учит|знан|экзамен|дневник|оценк|тетрад|портфел|сменк|домашк|книг/.test(t))return 'school';
  if(/говор|бесед|сказа|общен|молчи|диалог|телефон|смартфон|гаджет|переписк|расскаж|совет|слов[ао]|интернет/.test(t))return 'talk';
  if(/люб[ио]|обним|поддерж|нежнос|забот|близост|поцелу|беремен|младен|дружб|объяти/.test(t))return 'warm';
  return 'play'
 }
-function artDirection(text,variant,focus,w,h){
- const theme=sceneTheme(text),p=themes[theme],v=variant%3;
- const [bg,a,b]=p[variant%p.length],pieces=[],ratio=w/h;
+function artDirection(text,variant,focus,w,h,choice='auto',tone=-1){
+ const theme=validTheme(choice)==='auto'?sceneTheme(text):choice,p=themes[theme],v=variant%schemeCount;
+ tone=Number.isInteger(tone)&&tone>=0&&tone<p.length?tone:v%p.length;
+ const [bg,a,b]=p[tone],pieces=[],ratio=w/h;
  const x=focus.x,y=focus.y,side=x<.5?1:-1,far=side>0?.83:.17;
  const unit=Math.min(1,ratio);
  function put(name,motif,color,cx,cy,width,height,angle=0,strength=32){
@@ -801,7 +1082,57 @@ function artDirection(text,variant,focus,w,h){
  }
  const slant=()=>put('Диагональ','split',a,.5,.61,1.12,.96);
  const flash=()=>square('Лучи у детали','signal',b,clamp(x+(x>.5?.13:-.13),.11,.89),clamp(y-.11,.16,.84),.21,x>.5?-28:-145);
- if(theme==='holiday'){
+   // Each theme has six compositions. A separate palette choice never moves a cutout.
+  const scatter=(name,key,color=b)=>put(name,key,color,.5,.5,1.02,1.02,0,9);
+  const large=(name,key,col=a,size=1.22,angle=0)=>square(name,key,col,.5,.5,size,angle);
+  const corner=(name,key,col=b,size=.42,angle=12)=>square(name,key,col,far,.25,size,angle*side);
+  const opposite=(name,key,col=b,size=.39,angle=-12)=>square(name,key,col,1-far,.73,size,angle*side);
+  const ripped=()=>put('Рваная бумага','torn',a,.5,.87,1.15,.84,-4);
+  const ribbon=()=>put('Волна','wave',a,.5,.54,1.23,.74,8);
+  const arch=()=>square('Арка','arch',a,.5,.58,1.1);
+  const card=()=>large('Почтовая марка','stamp',a,.93,-8);
+  const orbit=()=>large('Орбита','orbit',b,1.31,-16);
+  const sparks=()=>scatter('Искорки','sparkles');
+  const stream=()=>scatter('Конфетти','confetti');
+  const rain=()=>scatter('Дождь','rain');
+  const page=()=>put('Лист в клетку','grid',b,.5,.5,1.2,1.4,-7);
+  const ring=()=>large('Кольцо','ring',a,1.07);
+  const sun=()=>pieces.push({name:'Солнце',kind:'ellipse',color:a,x:far,y:.29,w:.6*unit/ratio,h:.6*unit,angle:0,strength:22,decoration:true});
+  const landscape=()=>put('Склон','drift',a,.5,.86,1.3,.65);
+  const forest=()=>{corner('Дерево','pine',a,.55,-8);opposite('Дерево вдали','pine',a,.79,6)};
+  const ray=()=>large('Солнечные лучи','rays',a,Math.min(2.15,Math.max(ratio,1/ratio)*1.6),7);
+  const zig=()=>put('Зигзаг','zig',b,.53,.46,1.18,.83,-13);
+  const flower=()=>corner('Цветок','flower',b,.54);
+  const cloud=()=>corner('Облако','cloud',b,.54,0);
+  const leaf=()=>corner('Лист','leaf',b,.52,16);
+  const smile=()=>corner('Улыбка','smile',b,.38,-14);
+  const boom=()=>large('Взрыв','burst',a,1.45,-4);
+  const moon=()=>corner('Месяц','lune',b,.5,-18);
+  const bands=()=>put('Полосы','stripe',a,.5,.5,1.6,1.6,-21,14);
+  const heart=()=>opposite('Сердце','heart',b,.43,17);
+  const bow=()=>corner('Бант','bow',b,.43,12);
+  const plans={
+   holiday:[[arch,()=>corner('Колокольчик','bell',b,.44,-13),sparks],[forest,()=>scatter('Метель','snow')],[bands,bow,()=>opposite('Ель','pine',b,.58)]],
+   quiet:[[rain,()=>corner('Капля','tear',a,.24,0)],[arch],[landscape,cloud]],
+   night:[[arch,sparks],[forest,moon],[orbit,()=>opposite('Месяц','lune',a,.38)]],
+   warm:[[card,heart],[flower,()=>large('Нить','scribble',a,1.17)],[arch,bow,heart]],
+   loud:[[boom,zig],[bands,()=>corner('Молния','bolt')],[ripped,()=>large('Клубок','scribble',b,1.31)]],
+   talk:[[card,()=>corner('Вопрос','chat')],[arch,flash,()=>opposite('Ответ','chat')],[()=>large('Диалог','chat',a,1.11),zig]],
+   school:[[page,()=>corner('Пометка','scribble',a)],[bands,()=>opposite('Звонок','bell')],[card,()=>corner('На полях','zig')]],
+   play:[[ray,flower],[stream,()=>opposite('Цветок','flower',a,.81)],[bands,smile]],
+   comic:[[boom,flash],[bands,smile],[ray,()=>opposite('Реплика','chat')],[slant,zig,smile],[()=>large('Клякса','flower',a,1.32),()=>corner('Разряд','bolt')],[ripped,()=>corner('Вспышка','burst'),()=>opposite('Улыбка','smile')]],
+   calm:[[landscape,sun],[arch,leaf],[ripped,cloud],[ring],[sun,ribbon],[card,()=>opposite('Росток','leaf')]],
+   dream:[[arch,moon,sparks],[forest,sparks],[orbit,cloud],[ribbon,moon],[card,()=>opposite('Звёзды','sparkles',b,.8)],[largeCloud,()=>opposite('Луна','lune'),sparks]],
+   summer:[[sun,landscape,flower],[ray,leaf],[bands,flower],[()=>large('Лепестки','flower',a,1.45),cloud],[ribbon,sun,()=>opposite('Лист','leaf')],[arch,cloud,flowerAtFoot]],
+   autumn:[[landscape,leaf],[rain,()=>large('Лист','leaf',a,1.21)],[ripped,cloud,()=>opposite('Лист','leaf')],[card,leaf],[sun,rain],[bands,leaf,()=>opposite('Лист','leaf',b,.58)]],
+   party:[[ray,stream],[bands,bow],[boom,stream],[ripped,bow,sparks],[card,()=>opposite('Лента','bow'),flower],[arch,stream,flash]],
+   minimal:[[],[ring],[slant],[arch],[()=>large('Лист','paper',a,.82,-8)],[sun]]
+  };
+  function largeCloud(){large('Облако','cloud',a,1.3)}
+  function flowerAtFoot(){opposite('Цветок','flower')}
+  const extra=plans[theme],index=v-(schemeCount-extra.length);
+  if(index>=0){for(const draw of extra[index])draw()}
+  else if(theme==='holiday'){
   if(v===0)square('Ель из бумаги','pine',a,far,.42,.95,side*7);
   if(v===1)put('Лента','split',a,.5,.45,1.16,1.36);
   if(v===2)square('Луна','lune',b,far,.33,.56,-20);
@@ -844,11 +1175,11 @@ function artDirection(text,variant,focus,w,h){
   if(v===1){put('Рваный край','torn',a,.5,.78,1.16,.77);flash()}
   if(v===2){square('Кольцо','ring',a,.46,.53,1.16);put('Движение','wave',b,.5,.48,1.15,.84,-8)}
  }
- return {bg,shapes:pieces,theme}
+ return {bg,shapes:pieces,theme,tone}
 }
 
 // Components retain pixel coordinates. We never slice through an assumed vertical gutter.
-function segmentScene(p,w,h,limit){
+function segmentScene(p,w,h,limit,preserveContact=false){
  const n=w*h,labels=new Int32Array(n),queue=new Int32Array(n);
  const solid=i=>p[4*i+3]>64;
  const chroma=i=>{const j=4*i,max=Math.max(p[j],p[j+1],p[j+2]),min=Math.min(p[j],p[j+1],p[j+2]);return max-min>Math.max(8,max*.26)};
@@ -904,7 +1235,7 @@ function segmentScene(p,w,h,limit){
  const regionsEnd=id;
  const tight=opaque>n*.965;
  // When silhouettes touch, a deliberately coloured prop can be isolated from monochrome figures.
- if(groups.length<limit&&!tight){
+ if(groups.length<limit&&!tight&&!preserveContact){
   for(const g of [...groups]){
    if(groups.length>=limit||g.colour<g.size*.035||g.colour>g.size*.68)continue;
    const marks=[];
@@ -1039,25 +1370,67 @@ async function composeScene(src,count,text,idea){
  const w=Math.round(im.width*k),h=Math.round(im.height*k),c=newCanvas(w,h),g=c.getContext('2d',{willReadFrequently:true});
  g.drawImage(im,0,0,w,h);
  const p=g.getImageData(0,0,w,h).data;
- const {boxes,labels,tight}=segmentScene(p,w,h,count);
+ // A colour boundary is not the contour of a multicolour object.
+ const brief=[text,idea?.scene,...(idea?.objects||[])].filter(Boolean).join(' ');
+ const mixed=/бел[а-яё]*\s+(?:пушист[а-яё]*\s+)?(?:помпон|мех|отворот|опушк)|разноцвет|двухцвет|многоцвет|white (?:pom|fur|trim)/i.test(brief);
+ const {boxes,labels,tight}=segmentScene(p,w,h,count,mixed);
  const sources=await extractParts(p,w,h,labels,boxes);
  const plan=arrangeScene(sources,boxes,text,idea,tight);
  applyPlan(plan,sources,text);
  $('topic').value=text;$('count').value=count;cost();
  previousSheet=null;$('reopenSheet').hidden=true;
- if(boxes.length<count)notice('Часть фигур соприкасается. Нажмите «Разделить слой» и обведите нужный объект.');
+ if(boxes.length<count)notice('Часть фигур соприкасается. Нажмите «Лассо» и обведите нужный объект.');
  else notice('Сцена готова. Фигуры и оформление можно двигать отдельно.')
 }
-function restyle(){
+function lookPlan(variant,choice=doc.mood,tone=doc.tone){
+ const photos=doc.layers.filter(l=>l.kind==='photo'&&!l.hidden);
+ const subject=photos[1]||photos[0]||{x:.68,y:.5};
+ return artDirection(doc.topic,variant,subject,doc.w,doc.h,choice,tone)
+}
+function stylePicker(){
+ const section=document.querySelector('.styles');
+ if(section){
+  section.hidden=doc.layers.some(l=>l.cover&&!l.hidden);
+  if(section.hidden)return
+ }
+ const mood=$('mood'),options=$('looks'),paints=$('paints');
+ if(!mood.options.length){
+  for(const [key,name] of Object.entries({auto:'По сюжету',...themeNames}))mood.add(new Option(name,key));
+  mood.onchange=()=>restyle(0,mood.value,-1)
+ }
+ mood.value=validTheme(doc.mood);
+ mood.options[0].textContent='Авто · '+themeNames[sceneTheme(doc.topic)];
+ options.replaceChildren();paints.replaceChildren();
+ const variant=(doc.variant||0)%schemeCount;
+ const plan=lookPlan(variant);
+ for(let i=0;i<schemeCount;i++){
+  const p=lookPlan(i),tile=btn('',null,'',()=>restyle(i));
+  tile.title='Оформление '+(i+1)+' · '+(p.shapes.map(s=>s.name).join(', ')||'Однотонный фон');
+  tile.setAttribute('aria-label',tile.title);tile.setAttribute('aria-pressed',String(i===variant&&doc.styled===true));
+  const c=newCanvas(186,120),g=c.getContext('2d');
+  g.fillStyle=p.bg;g.fillRect(0,0,c.width,c.height);
+  // Preview the actual graphic layers with the same isotropic renderer as the canvas.
+  const mini=artDirection(doc.topic,i,{x:.61,y:.48},186,120,doc.mood,doc.tone);
+  for(const l of mini.shapes){
+   const w=l.w*c.width,h=l.h*c.height;
+   g.save();g.translate(l.x*c.width,l.y*c.height);g.rotate(rad(l.angle));g.translate(-w/2,-h/2);shape(g,l,w,h);g.restore()
+  }
+  tile.append(c);options.append(tile)
+ }
+ themes[plan.theme].forEach(([bg,a,b],i)=>{
+  const t=btn('',null,'',()=>restyle(variant,doc.mood,i));t.title='Палитра '+(i+1);t.setAttribute('aria-label',t.title);
+  t.setAttribute('aria-pressed',String(doc.bg===bg&&i===plan.tone));t.style.background='linear-gradient(125deg,'+bg+' 40%,'+a+' 40% 72%,'+b+' 72%)';paints.append(t)
+ })
+}
+function restyle(variant=((doc.variant||0)+1)%schemeCount,choice=doc.mood,tone=doc.tone){
  if(job)return;
- const kept=doc.layers.filter(l=>!l.decoration),focus=kept.filter(l=>l.kind==='photo')[1]||{x:.68,y:.5};
- const variant=(doc.variant??styleSeed(doc.topic)%12)+1;
- const plan=artDirection(doc.topic,variant,focus,doc.w,doc.h);
- if(kept.length+plan.shapes.length>24)return notice('Освободите место для новых слоёв оформления.');
+ choice=validTheme(choice);
+ const kept=doc.layers.filter(l=>!l.decoration),plan=lookPlan(variant,choice,tone);
+ if(kept.length+plan.shapes.length>24){stylePicker();return notice('Освободите место для новых слоёв оформления.')}
  const selected=active();
- remember();doc.variant=variant;doc.bg=plan.bg;
+ remember();doc.variant=variant;doc.bg=plan.bg;doc.mood=choice;doc.styled=true;doc.tone=tone??-1;
  doc.layers=[...plan.shapes.map(s=>layer(s)),...kept];idx=doc.layers.indexOf(selected);
- refresh();notice('Оформление изменено. Вернуть предыдущее можно через Ctrl+Z.')
+ refresh()
 }
 function placeCut(old,b,w,h){
  const offsetX=(((b.x1+b.x0+1)/2-w/2)*(old.flip?-1:1))*old.h*doc.h/h;
@@ -1065,56 +1438,220 @@ function placeCut(old,b,w,h){
  const a=rad(old.angle);
  return {x:old.x+(offsetX*Math.cos(a)-offsetY*Math.sin(a))/doc.w,y:old.y+(offsetX*Math.sin(a)+offsetY*Math.cos(a))/doc.h,h:old.h*(b.y1+1-b.y0)/h}
 }
-function separateLayer(old){
- if(doc.layers.length>=24)return notice('Максимум 24 слоя');
- const photo=images.get(old.src);if(!photo)return;
- const panel=modal('Разделить слой'),draw=newCanvas(photo.width,photo.height),g=draw.getContext('2d',{willReadFrequently:true});
- draw.className='lasso';draw.setAttribute('aria-label','Обведите объект мышью или пальцем');
- const points=[],tip=el('small','sub','Ведите по контуру или ставьте точки. Последняя точка соединится с первой. Скрыв лишний слой, можно убрать фон.');
- const cut=btn('Отделить объект',null,'blue full mt',async()=>{
-  if(points.length<3||!doc.layers.includes(old))return;
-  cut.disabled=true;
-  try{
-   const w=draw.width,h=draw.height;
-   g.clearRect(0,0,w,h);g.fillStyle='black';g.fill(path());
-   const mask=g.getImageData(0,0,w,h).data;g.clearRect(0,0,w,h);g.drawImage(photo,0,0);
-   const p=g.getImageData(0,0,w,h).data,labels=new Uint8Array(w*h),boxes=[0,1].map(()=>({x0:w,x1:-1,y0:h,y1:-1}));
-   for(let i=0;i<w*h;i++)if(p[i*4+3]>35){
-    const l=mask[i*4+3]>128?1:0,b=boxes[l],x=i%w,y=(i-x)/w;labels[i]=l+1;
-    b.x0=Math.min(x,b.x0);b.x1=Math.max(x,b.x1);b.y0=Math.min(y,b.y0);b.y1=Math.max(y,b.y1)
-   }
-   if(boxes.some(b=>b.x1-b.x0<2||b.y1-b.y0<2))throw Error('Выделите часть изображения. По обе стороны линии должны остаться видимые пиксели.');
-   const srcs=await extractParts(p,w,h,labels,boxes),i=doc.layers.indexOf(old);
-   if(i<0||!panel.isConnected||!$('modal').open||!draw.isConnected)return;
-   const layers=boxes.map((b,k)=>({...old,...placeCut(old,b,w,h),src:srcs[k],name:k?'Вырезка':old.name,prompt:k?'':old.prompt,outline:0}));
-   remember();doc.layers.splice(i,1,...layers);idx=i+1;editing=true;mode='obj';$('modal').close();refresh();notice('Теперь у объекта свой слой. Обводку можно настроить отдельно.')
-  }catch(e){tip.textContent=e.message;paintMask()}
+// Work from unprinted source pixels. The stage and all cutouts share one
+// coordinate transform, including flipped, resized and rotated photographs.
+function tracePhotoGroup(layers,single){
+ const parts=layers.map(l=>{
+  const im=images.get(l.src),{w,h}=dims(l);
+  const c=Math.cos(rad(l.angle)),s=Math.sin(rad(l.angle));
+  const rx=(Math.abs(c*w)+Math.abs(s*h))/2,ry=(Math.abs(s*w)+Math.abs(c*h))/2;
+  return {l,im,w,h,c,s,x:l.x*doc.w,y:l.y*doc.h,rx,ry}
  });
- const path=()=>{
-  const shape=new Path2D();
-  points.forEach(([x,y],i)=>shape[i?'lineTo':'moveTo'](x,y));shape.closePath();return shape
- };
+ const x0=Math.min(...parts.map(p=>p.x-p.rx)),y0=Math.min(...parts.map(p=>p.y-p.ry));
+ const W=Math.max(...parts.map(p=>p.x+p.rx))-x0,H=Math.max(...parts.map(p=>p.y+p.ry))-y0;
+ const scale=Math.min(2600/Math.max(W,H),Math.max(1,...parts.map(p=>p.im.height/p.h)));
+ const w=Math.max(1,Math.ceil(W*scale)),h=Math.max(1,Math.ceil(H*scale));
+ const image=newCanvas(w,h),g=image.getContext('2d');
+ for(const p of parts){
+  const k=p.h*scale/p.im.height,t=p.l.flip?-k:k;
+  p.a=t*p.c;p.b=t*p.s;p.u=-k*p.s;p.v=k*p.c;
+  p.e=(p.x-x0)*scale-(p.a*p.im.width+p.u*p.im.height)/2;
+  p.f=(p.y-y0)*scale-(p.b*p.im.width+p.v*p.im.height)/2;
+  g.setTransform(p.a,p.b,p.u,p.v,p.e,p.f);g.drawImage(p.im,0,0)
+ }
+ return {parts,w,h,image,scale,x0,y0,single}
+}
+function maskBounds(data,w,h){
+ let x0=w,x1=-1,y0=h,y1=-1,pixels=0;
+ for(let y=0,i=3;y<h;y++)for(let x=0;x<w;x++,i+=4)if(data[i]){
+  pixels++;x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1)
+ }
+ return {x0,y0,x1,y1,pixels}
+}
+async function maskSource(raw,b){
+ const t=newCanvas(b.x1+1-b.x0,b.y1+1-b.y0);
+ t.getContext('2d').putImageData(raw,-b.x0,-b.y0);
+ const src=t.toDataURL('image/png');await decode(src);return src
+}
+async function slicePhotos(scene,mask){
+ const {w,h,parts,scale,x0,y0}=scene,kept=new Map(),group=[];
+ let total=0,rest=0;
+ for(const p of parts){
+  const {im,l}=p,W=im.width,H=im.height;
+  const g=newCanvas(W,H).getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
+  const raw=g.getImageData(0,0,W,H),d=raw.data,cut=g.createImageData(W,H);
+  let count=0;
+  for(let y=0,j=0;y<H;y++){
+   let x1=p.e+.5*p.a+(y+.5)*p.u,y1=p.f+.5*p.b+(y+.5)*p.v;
+   for(let x=0;x<W;x++,j+=4,x1+=p.a,y1+=p.b){
+    if(!d[j+3])continue;
+    if(x1<0||y1<0||x1>=w||y1>=h||mask[(Math.floor(y1)*w+Math.floor(x1))*4+3]<128){rest++;continue}
+    cut.data[j]=d[j];cut.data[j+1]=d[j+1];cut.data[j+2]=d[j+2];cut.data[j+3]=d[j+3];d[j+3]=0;count++
+   }
+  }
+  if(!count)continue;
+  const b=maskBounds(d,W,H);
+  kept.set(l,b.pixels?{...l,...placeCut(l,b,W,H),src:await maskSource(raw,b)}:null);
+  total+=count;
+  group.push({p,cut,count})
+ }
+ if(total<8||rest<8)throw Error('Обведите часть фото. И внутри контура, и снаружи должны остаться видимые детали.');
+ const anchor=group.reduce((a,b)=>a.count>b.count?a:b).p.l;
+ let shape;
+ if(group.length===1){
+  const {cut,p:{im,l}}=group[0],b=maskBounds(cut.data,im.width,im.height);
+  if(!kept.get(l))throw Error('В выделении целый слой. Обведите только ту часть, которую хотите отделить.');
+  shape={...placeCut(l,b,im.width,im.height),src:await maskSource(cut,b)}
+ }else{
+  const result=newCanvas(w,h),g=result.getContext('2d');
+  for(const {p,cut} of group){
+   const fragment=newCanvas(p.im.width,p.im.height);
+   fragment.getContext('2d').putImageData(cut,0,0);
+   g.setTransform(p.a,p.b,p.u,p.v,p.e,p.f);g.drawImage(fragment,0,0)
+  }
+  const raw=g.getImageData(0,0,w,h),b=maskBounds(raw.data,w,h);
+  if(!b.pixels)throw Error('Увеличьте выделенную область.');
+  shape={x:(x0+(b.x0+b.x1+1)/2/scale)/doc.w,y:(y0+(b.y0+b.y1+1)/2/scale)/doc.h,
+   h:(b.y1-b.y0+1)/scale/doc.h,angle:0,flip:false,src:await maskSource(raw,b)}
+ }
+ const piece={...anchor,...shape,cover:false,name:'Вырезка лассо',prompt:'',outline:0,hidden:false};
+ if(group.some(q=>q.p.l.keepColor)){piece.keepColor=true;piece.tint='none'}
+ const layers=[],last=group[group.length-1].p.l;
+ for(const l of doc.layers){
+  if(!kept.has(l))layers.push(l);
+  else if(kept.get(l))layers.push(kept.get(l));
+  if(l===last)layers.push(piece)
+ }
+ if(layers.length>24)throw Error('Сначала освободите место в списке слоёв. Максимум 24.');
+ return {layers,idx:layers.indexOf(piece)}
+}
+function drawContours(g,strokes,open=[]){
+ g.clearRect(0,0,g.canvas.width,g.canvas.height);
+ for(const {points,subtract} of strokes.concat(open)){
+  if(points.length<3)continue;
+  g.globalCompositeOperation=subtract?'destination-out':'source-over';
+  g.beginPath();for(const [x,y] of points)g.lineTo(x,y);
+  g.closePath();g.fillStyle='white';g.fill('evenodd')
+ }
+ g.globalCompositeOperation='source-over'
+}
+function separateLayer(old){
+ const photos=doc.layers.filter(l=>l.kind==='photo'&&!l.hidden&&images.has(l.src));
+ if(!photos.length)return notice('Покажите фото в списке слоёв или добавьте его на холст.');
+ const panel=modal('Лассо'),bar=el('div','cutBar'),foot=el('div','cutBar'),vp=el('div','cutView');
+ const draw=newCanvas(1,1),g=draw.getContext('2d'),mask=newCanvas(1,1),mg=mask.getContext('2d',{willReadFrequently:true});
+ const tip=el('small');tip.id='cutTip';
+ draw.className='lasso';draw.setAttribute('aria-label','Выделение объекта лассо');
+ const scope=el('select');scope.setAttribute('aria-label','Где выделять');
+ if(photos.length>1)scope.add(new Option('Все видимые фото','all'));
+ photos.forEach((l,i)=>scope.add(new Option((i+1)+' · '+l.name.slice(0,30),i)));
+ if(photos.includes(old))scope.value=String(photos.indexOf(old));
+ let scene,zoom=1,tool='free',subtract=false,strokes=[],redo=[],points=[],dragging=null,locked=false;
+ const toolBtn=(title,fn)=>btn(title,null,'outline',fn);
+ const free=toolBtn('Лассо',()=>select('free')),poly=toolBtn('По точкам',()=>select('poly')),pan=toolBtn('Рука',()=>select('pan'));
+ const add=toolBtn('+ Выделить',()=>operation(false)),sub=toolBtn('− Вычесть',()=>operation(true));
+ const back=toolBtn('Назад',()=>{if(points.length)points.pop();else if(strokes.length)redo.push(strokes.pop());paintMask()});
+ const forward=toolBtn('Вернуть',()=>{if(redo.length)strokes.push(redo.pop());paintMask()});
+ const clear=toolBtn('Сбросить',()=>{points=[];strokes=[];redo=[];paintMask()});
+ const ok=btn('Отделить объект',null,'blue',async()=>{
+  if(locked)return;finish();
+  if(!strokes.length)return;
+  locked=true;bar.inert=foot.inert=true;tip.textContent='Отделяю выделение…';
+  try{
+   drawContours(mg,strokes);
+   const result=await slicePhotos(scene,mg.getImageData(0,0,scene.w,scene.h).data);
+   if(!draw.isConnected||!$('modal').open)return;
+   remember();doc.layers=result.layers;idx=result.idx;mode='obj';editing=true;
+   $('modal').close();refresh();notice('Объект отделён. Его можно переместить или добавить обводку.')
+  }catch(e){tip.textContent=e.message}
+  finally{locked=false;bar.inert=foot.inert=false}
+ });
+ ok.id='cutApply';
+ const zoomLabel=toolBtn('100%',()=>magnify(1));
+ bar.append(scope,free,poly,pan,el('div','gap'),add,sub);
+ foot.append(back,forward,clear,el('div','gap'),toolBtn('−',()=>magnify(zoom/1.5)),zoomLabel,toolBtn('+',()=>magnify(zoom*1.5)),ok);
+ vp.append(draw);panel.append(bar,vp,tip,foot);
+ function finish(){
+  if(points.length>=3){strokes.push({points,subtract});redo=[]}
+  points=[];paintMask()
+ }
+ function select(next){finish();tool=next;paintMask()}
+ function operation(minus){finish();subtract=minus;if(tool==='pan')tool='free';paintMask()}
+ function magnify(k,at){
+  const r=draw.getBoundingClientRect(),b=vp.getBoundingClientRect();
+  const x=at?.clientX??b.left+b.width/2,y=at?.clientY??b.top+b.height/2;
+  const u=(x-r.left)/r.width,v=(y-r.top)/r.height;
+  zoom=clamp(k,1,10);
+  const fit=Math.min((vp.clientWidth-4)/scene.w,(innerHeight*.55)/scene.h);
+  draw.style.width=scene.w*fit*zoom+'px';draw.style.height=scene.h*fit*zoom+'px';
+  const next=draw.getBoundingClientRect();
+  vp.scrollLeft+=next.left+next.width*u-x;vp.scrollTop+=next.top+next.height*v-y;
+  zoomLabel.textContent=Math.round(zoom*100)+'%';paintMask()
+ }
+ function init(){
+  strokes=[];redo=[];points=[];subtract=false;dragging=null;
+  const all=scope.value==='all';
+  scene=tracePhotoGroup(all?photos:[photos[+scope.value]],!all);
+  mask.width=draw.width=scene.w;mask.height=draw.height=scene.h;
+  magnify(1)
+ }
+ scope.onchange=init;
  function paintMask(){
-  g.clearRect(0,0,draw.width,draw.height);g.drawImage(photo,0,0);
-  cut.disabled=points.length<3;
-  if(!points.length)return;
-  const s=path(),r=draw.width/190;
-  g.fillStyle='rgba(100,90,255,0.27)';g.fill(s);g.strokeStyle='#fff';g.lineWidth=r*1.6;g.stroke(s);g.strokeStyle='#4732d5';g.lineWidth=r*.83;g.stroke(s);
-  g.fillStyle='#ff5ba1';g.beginPath();g.arc(...points[0],r*1.7,0,Math.PI*2);g.fill()
+  for(const [b,on] of [[free,tool==='free'],[poly,tool==='poly'],[pan,tool==='pan'],[add,!subtract],[sub,subtract]]){
+   b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))
+  }
+  draw.style.cursor=tool==='pan'?'grab':'crosshair';
+  back.disabled=clear.disabled=!(points.length||strokes.length);forward.disabled=!redo.length||points.length>0;
+  ok.disabled=!(strokes.some(s=>!s.subtract)||(points.length>=3&&!subtract));
+  tip.textContent=tool==='pan'?'Перетаскивайте картинку. Колёсико меняет масштаб.':
+   (tool==='poly'?'Ставьте точки по краю. Двойной щелчок или Enter замкнёт контур.':'Обведите предмет мышью или пальцем. Каждый новый контур добавляет область.')+
+   ' Для уточнения выберите «Вычесть». Колёсико меняет масштаб.';
+  const pixel=scene.w/Math.max(1,draw.getBoundingClientRect().width);
+  g.clearRect(0,0,scene.w,scene.h);g.drawImage(scene.image,0,0);
+  drawContours(mg,strokes,[{points,subtract}]);
+  mg.globalCompositeOperation='source-in';mg.fillStyle='#5945ff';mg.fillRect(0,0,scene.w,scene.h);mg.globalCompositeOperation='source-over';
+  g.globalAlpha=.38;g.drawImage(mask,0,0);g.globalAlpha=1;
+  for(const curve of [...strokes,{points,subtract}]){
+   if(!curve.points.length)continue;
+   g.beginPath();for(const [x,y] of curve.points)g.lineTo(x,y);if(curve.points.length>2)g.closePath();
+   g.lineWidth=3*pixel;g.strokeStyle='white';g.stroke();g.lineWidth=1.5*pixel;g.strokeStyle=curve.subtract?'#e82f65':'#3e34d1';g.stroke()
+  }
+  if(tool==='poly')for(const [x,y] of points){g.beginPath();g.arc(x,y,3.3*pixel,0,Math.PI*2);g.fillStyle='#4732d5';g.fill()}
  }
  function mark(e){
-  const r=draw.getBoundingClientRect(),x=(e.clientX-r.left)*draw.width/r.width,y=(e.clientY-r.top)*draw.height/r.height;
-  const last=points.at(-1);
-  if(last&&Math.hypot(last[0]-x,last[1]-y)<draw.width/450)return;
+  const r=draw.getBoundingClientRect(),x=clamp((e.clientX-r.left)*scene.w/r.width,0,scene.w),y=clamp((e.clientY-r.top)*scene.h/r.height,0,scene.h);
+  const prev=points.at(-1);if(prev&&Math.hypot(prev[0]-x,prev[1]-y)<1.2*scene.w/r.width)return;
   points.push([x,y]);paintMask()
  }
- draw.onpointerdown=e=>{draw.setPointerCapture(e.pointerId);mark(e)};
- draw.onpointermove=e=>{if(draw.hasPointerCapture(e.pointerId))mark(e)};
- const row=el('div','row mt');
- row.append(btn('Шаг назад','undo','outline',()=>{points.pop();paintMask()}),btn('Очистить',null,'outline',()=>{points.length=0;paintMask()}));
- panel.append(tip,draw,row,cut);paintMask()
+ draw.onpointerdown=e=>{
+  if(locked||dragging||e.button!==0)return;
+  e.preventDefault();draw.setPointerCapture(e.pointerId);
+  dragging={id:e.pointerId,x:e.clientX,y:e.clientY,sx:vp.scrollLeft,sy:vp.scrollTop};
+  if(tool!=='pan')mark(e)
+ };
+ draw.onpointermove=e=>{
+  if(dragging?.id!==e.pointerId)return;
+  if(tool==='pan'){vp.scrollLeft=dragging.sx+dragging.x-e.clientX;vp.scrollTop=dragging.sy+dragging.y-e.clientY}
+  if(tool==='free')mark(e)
+ };
+ draw.onpointerup=e=>{
+  if(dragging?.id!==e.pointerId)return;
+  if(tool==='free'){mark(e);finish()}
+  dragging=null
+ };
+ draw.onpointercancel=()=>{dragging=null;if(tool==='free')points=[];paintMask()};
+ draw.ondblclick=()=>{if(tool==='poly')finish()};
+ vp.addEventListener('wheel',e=>{if(locked||dragging)return;e.preventDefault();magnify(zoom*(e.deltaY<0?1.22:1/1.22),e)},{passive:false});
+ const keys=e=>{
+  if(locked||!draw.isConnected)return;
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();(e.shiftKey?forward:back).click()}
+  else if(e.key==='Enter'&&tool==='poly'&&points.length>=3){e.preventDefault();finish()}
+  else if(e.key==='Backspace'){e.preventDefault();back.click()}
+ };
+ $('modal').addEventListener('keydown',keys);
+ $('modal').addEventListener('close',()=>{$('modal').removeEventListener('keydown',keys);if(draw.isConnected)panel.replaceChildren()},{once:true});
+ init()
 }
-
 function planSheet(parts,text,idea){
  const n=parts.length,w=doc.w,h=doc.h,portrait=h>w;
  const sensitive=/смерт|утрат|травм|насили|потер|болезн|умира|развод|горе|скорб|депрес|буллинг/i.test(text);
@@ -1204,12 +1741,18 @@ function swap(i,src,description,name){
 }
 async function generate(action,text){
  if(job)return;text=text.trim();
- if(!text)return notice(action==='scene'?'Напишите тему статьи':'Опишите новый объект');
+ if(action==='scene'&&team.collageFlows&&!team.connected)return $('sign').click();
+ if(!text)return notice(action==='scene'?(doc.flow==='ready'?'Опишите свою идею':'Напишите тему статьи'):'Опишите новый объект');
  if(team.connected){if(action==='add'&&doc.layers.length>=24)return notice('Максимум 24 слоя');return startTeam(action,text)}
  return manual(action,text);
 }
 function applyPlan(plan,parts,text){
- const next=fromPlan(plan,parts,doc.w,doc.h,text);
+ const mood=validTheme(doc.mood),tone=doc.tone??-1;
+ if(mood!=='auto'||tone>=0){
+  plan.variant=doc.variant||0;
+  Object.assign(plan,artDirection(text,plan.variant,plan.photos[1]||plan.photos[0],doc.w,doc.h,mood,tone))
+ }
+ const next={...fromPlan(plan,parts,doc.w,doc.h,text),mood,tone,styled:true};
  next.layers.forEach(limitSize);
  remember();doc=next;idx=doc.layers.findIndex(l=>l.kind==='photo');mode='obj';editing=false;zoom=1;refresh();notice('Коллаж готов. Выберите объект на холсте.')
 }
@@ -1252,7 +1795,12 @@ async function openProject(file){
  if(p.version!==1||!Array.isArray(p.layers)||p.layers.length>24||![...$('format').options].some(o=>o.value===p.w+'x'+p.h)||!Number.isInteger(p.w)||!Number.isInteger(p.h))throw Error('Выберите проект Растра версии 1');
  const layers=p.layers.map(l=>layer(l,l.kind==='photo'));
  for(let l of layers)if(l.kind==='photo')await decode(l.src);
- const next={w:p.w,h:p.h,variant:numeric(p.variant,0,0,1000000),name:String(p.name||'Коллаж').slice(0,64),topic:String(p.topic||'').slice(0,1600),version:1,layers,bg:col(p.bg),step:numeric(p.step,7,3,20),rotation:numeric(p.rotation,45,0,90),amount:numeric(p.amount,35,0,80),grain:numeric(p.grain,10,0,30),shade:numeric(p.shade,12,0,35)};
+ const next={w:p.w,h:p.h,mood:validTheme(p.mood),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:-1,styled:!!p.styled,variant:numeric(p.variant,0,0,1000000),name:String(p.name||'Коллаж').slice(0,64),topic:String(p.topic||'').slice(0,1600),version:1,layers,bg:col(p.bg),step:numeric(p.step,7,3,20),rotation:numeric(p.rotation,45,0,90),amount:numeric(p.amount,35,0,80),grain:numeric(p.grain,10,0,30),shade:numeric(p.shade,12,0,35)};
+ if(validLayout(next,p.layout))next.layout=p.layout;
+ if(p.flow==='ready'||p.flow==='invent'){
+  next.flow=p.flow;next.coverMood=validTheme(p.coverMood);
+  if(typeof p.otherBrief==='string')next.otherBrief=p.otherBrief.slice(0,1600)
+ }
  remember();doc=next;doc.layers.forEach(limitSize);idx=layers.findIndex(l=>l.kind==='photo');editing=false;mode='obj';loadControls();refresh();notice('Проект открыт')
  }catch(e){notice(e instanceof SyntaxError?'Нужен файл проекта .rastr.json':e.message)}
 }
