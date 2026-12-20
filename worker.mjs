@@ -1,6 +1,6 @@
-import {imageRequest} from './request.mjs';
+import {imageRequest,printRequest} from './request.mjs';
 import {planIdeas} from './ideas.mjs';
-import {coverRequest,coverPrice,runId,coverResult} from './flows.mjs';
+import {coverResult} from './flows.mjs';
 
 export const LIMIT = 5000;
 export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
@@ -164,6 +164,7 @@ export class TeamBudget {
   this.rows('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, member TEXT, month TEXT, price INTEGER, remote TEXT, created INTEGER)');
   this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
   this.rows('CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, elements INTEGER)');
+  this.rows('CREATE TABLE IF NOT EXISTS prints (id TEXT PRIMARY KEY, mood TEXT)');
   this.rows('CREATE TABLE IF NOT EXISTS covers (id TEXT PRIMARY KEY, mode TEXT, estimate INTEGER, settled INTEGER DEFAULT 0)');
   this.rows('CREATE TABLE IF NOT EXISTS ideas_usage (member TEXT PRIMARY KEY, attempts INTEGER, started INTEGER, last INTEGER)');
  }
@@ -177,8 +178,9 @@ export class TeamBudget {
   // An opaque local job ID can only be used with the same active team code.
   const latest=this.one('SELECT id FROM jobs WHERE member=? AND remote IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1',member);
   const scene=latest&&this.one('SELECT elements FROM scenes WHERE id=?',latest.id);
+  const photo=latest&&this.one('SELECT mood FROM prints WHERE id=?',latest.id);
   const cover=latest&&this.one('SELECT mode FROM covers WHERE id=?',latest.id);
-  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0,coverMode:cover?.mode||null};
+  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0,coverMode:photo?'print':cover?.mode||null,printMood:photo?.mood||null};
  }
  // A single SQLite statement in one team object decides both concurrency and retries.
  reserve(id,member,price){
@@ -211,6 +213,7 @@ export class TeamBudget {
    this.rows('DELETE FROM sessions WHERE expires<=?',now);
    this.rows('DELETE FROM jobs WHERE created<?',now-93*86400000);
    this.rows('DELETE FROM scenes WHERE id NOT IN (SELECT id FROM jobs)');
+   this.rows('DELETE FROM prints WHERE id NOT IN (SELECT id FROM jobs)');
    this.rows('DELETE FROM covers WHERE id NOT IN (SELECT id FROM jobs)');
    if(this.one('SELECT count FROM attempts WHERE ip=?',ip)?.count>=10)return error('Слишком много попыток. Повторите через 10 минут.',429);
    if(!allowed.includes(member)){
@@ -249,54 +252,43 @@ export class TeamBudget {
    catch{return error('Не удалось загрузить готовое изображение. Проверьте результат ещё раз без новой оплаты.',502)}
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
-  let payload,flow,route=model;
+  let payload;
+  const print=input.flow==='print';
+  if(Object.hasOwn(input,'flow')&&!print)return error('Редактор обновился. Обновите страницу. Кредиты не списаны.',409);
   try{
-   if(Object.hasOwn(input,'flow')){
-    flow=coverRequest(input);
-    route=flow.path;payload=flow.payload;
-   }else payload=imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect});
+   payload=print?printRequest(input):imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect});
   }catch{return error('Проверьте описание и формат.') }
   if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
-  let quote=await this.api(route+'?dry_run=true',payload);
-  // Only retry validation, never the paid POST. Some versions expect input IDs.
-  if(flow&&[400,422].includes(quote.status)){
-   await quote.body?.cancel();
-   payload=flow.byId;
-   quote=await this.api(route+'?dry_run=true',payload);
-  }
-  if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined,!!flow);
-  const raw=await quote.json();
-  const price=flow?coverPrice(raw,input.flow):raw.data;
-  if(!price||(!flow&&price.certainty!=='exact')||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
+  const quote=await this.api(model+'?dry_run=true',payload);
+  if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined);
+  const price=(await quote.json()).data;
+  if(!price||price.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
   const amount=price.credits;
-  const pricing={price:amount,priceEstimated:!!price.estimated};
+  const pricing={price:amount,priceEstimated:false};
   if(path==='/api/quote')return send({...this.memberState(member),...pricing});
   if(typeof id!=='string'||!uuid.test(id))return error('Проверьте номер запроса.',409);
-  if(input.price!==amount||input.month!==period()||price.estimated&&input.priceEstimated!==true)return send({...this.memberState(member),...pricing,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
-  // The text steps have variable cost. Hold one extra estimate while running,
-  // and count the quoted amount provisionally if a receipt is missing.
-  const reserve=price.estimated?amount*2:amount;
-  if(reserve>this.balance().remaining)return send({...this.memberState(member),error:price.estimated?'Для подбора идеи нужен запас на текстовые шаги. Попробуйте «Своя идея».':'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
-  if(!this.reserve(id,member,reserve))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
-  if(flow)this.rows('INSERT INTO covers (id,mode,estimate) VALUES(?,?,?)',id,input.flow,price.estimated?amount:0);
+  if(input.price!==amount||input.month!==period())return send({...this.memberState(member),...pricing,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
+  if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
+  if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
+  if(print)this.rows('INSERT INTO prints (id,mood) VALUES(?,?)',id,input.mood);
   // Never resend an uncertain paid request, even on an upstream timeout.
-  const response=await this.api(route,payload);
+  const response=await this.api(model,payload);
   if(!response.ok){
    if([400,401,402,403,404,422,429].includes(response.status)){
     this.rows('DELETE FROM jobs WHERE id=? AND remote IS NULL',id);
-    if(flow)this.rows('DELETE FROM covers WHERE id=?',id);
+    if(print)this.rows('DELETE FROM prints WHERE id=?',id);
     return error('Magnific отклонил запрос. Резерв снят.',502);
    }
    return error('Нет подтверждения от Magnific. Резерв сохранён во избежание перерасхода.',502);
   }
   const body=await response.json(),data=body.data;
-  const remote=flow?runId(body):(Array.isArray(data)?data[0]:data)?.creation_id;
+  const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
-  if(!flow&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
-  return send({...this.balance(),id,latestId:id,coverMode:flow?input.flow:null,sceneCount:!flow&&count>1?count:0},202);
+  if(!print&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
+  return send({...this.balance(),id,latestId:id,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!print&&count>1?count:0},202);
  }
  async checkAccount(){
   // Distinguish invalid credentials from a model-specific failure. Discard account data.

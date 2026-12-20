@@ -100,7 +100,7 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 #briefHint,#flowHint{display:block;color:#606071;text-align:left;font-size:12px;line-height:1.45;margin:8px 0}
 .story.flows #ownLabel,.story.flows .options,.story.flows #ideas{display:none}
 .flows #topic{margin:8px 0 10px;min-height:102px;font-size:14px}
-#coverMood{width:100%;margin:0 0 9px;font-size:13px;background-color:var(--soft);min-height:36px}
+#mood{width:100%;margin:0 0 9px;font-size:13px;background-color:var(--soft);min-height:36px}
 .flows .model{display:flex;align-items:center;justify-content:space-between;font-size:12px;line-height:1.45;color:#5a596a;gap:5px}
 .flows .model::after{content:"2K";font-weight:650;font-size:11px;color:#403de2;background:#eeeeff;border-radius:5px;padding:2px 6px}
 .flows #generate{white-space:normal;line-height:1.3}
@@ -109,6 +109,8 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 @media(max-width:1130px){#briefModes button{font-size:12px}.flows #generate{font-size:13px}}
 @media(max-width:980px){#briefModes button{font-size:11px}.flows #generate{font-size:12px}}
 @media(max-width:760px){#briefModes button,.flows #generate{font-size:14px}}
+#press{padding:16px 20px}#press .label{margin-top:9px}.screenSwitch{display:flex;align-items:center;font-size:12px;gap:6px;cursor:pointer}.screenSwitch input{accent-color:var(--blue);width:16px;height:16px}#print[hidden]{display:none}
+#press .row{gap:4px}#press h2{margin:0}.story .model{margin-top:4px}
 </style>
 </head><body>
 <header><div class="brand"><svg id="logo" viewBox="0 0 42 42" width="36" height="36" aria-hidden="true"></svg>Растр<span>НЭН</span></div>
@@ -116,11 +118,7 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 <div class="gap"></div><small id="draft"></small><button id="export" data-icon="down" class="black">Скачать PNG</button></header>
 <main>
 <aside id="left">
-<section class="story" id="story"><h2 id="storyTitle">Тема коллажа</h2>
-<div id="briefModes" role="group" aria-label="Как создать коллаж" hidden>
- <button id="readyMode" aria-pressed="true">Своя идея</button>
- <button id="inventMode" aria-pressed="false">Придумать</button>
-</div>
+<section class="story flows" id="story"><h2 id="storyTitle">Сюжет коллажа</h2>
 <small id="briefHint" hidden></small>
 <textarea id="topic" rows="3" maxlength="1600" placeholder="Например, почему дети боятся темноты?">Почему дети так рано встают в выходные?</textarea>
 <label id="ownLabel" title="Описанный сюжет сразу отправится в Magnific без подбора других идей"><input type="checkbox" id="ownScene">У меня готовый сюжет</label>
@@ -132,7 +130,7 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
   <details id="parts"><summary>Что попадёт в коллаж</summary><ol id="cutouts"></ol></details>
  </div>
 </div>
-<select id="coverMood" aria-label="Настроение новой обложки" hidden><option value="auto">Настроение · Авто</option></select>
+<select id="mood" aria-label="Настроение коллажа" class="full"></select>
 <div class="model" id="model" title="Модель генерации">Magnific · Seedream 5.5</div>
 <div class="row options"><select id="count" aria-label="Число новых фото"><option value="2" selected>2 объекта</option><option value="3">3 объекта</option></select><select id="quality" aria-label="Качество генерации"><option value="low">1,5K</option><option value="medium">2K</option></select></div>
 <button id="generate" class="blue full" data-icon="spark">Подготовить промпт</button>
@@ -149,8 +147,8 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 <input type="file" id="sheetFile" accept="image/png,image/webp" hidden>
 </section>
 <section class="styles">
- <div class="row between"><h2>Оформление</h2><small>0 кр.</small></div>
- <select id="mood" aria-label="Настроение коллажа" class="full"></select>
+ <div class="row between"><h2>Фон и графика</h2><small>0 кр.</small></div>
+
  <div id="looks" role="group" aria-label="Варианты оформления"></div>
  <div class="row between"><div id="paints" role="group" aria-label="Палитра оформления"></div><button id="look" title="Следующий вариант оформления без генерации">Ещё вариант ›</button></div>
 </section>
@@ -167,8 +165,9 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 <div id="busy" hidden><div class="loader"></div><strong id="stage"></strong><small id="detail"></small><button id="cancel">Остановить</button></div>
 </article>
 <aside id="right"><nav><button id="objTab" class="on">Объект</button><button id="pageTab">Холст</button></nav>
+<section id="press"><div class="row between"><h2>Халфтон</h2><label class="screenSwitch"><input type="checkbox" id="pressEnabled"> Включить</label></div><div id="print"></div></section>
 <div id="object"></div>
-<div id="page" hidden><section><h2>Цвет фона</h2><div id="bg"></div></section><section><h2>Печатный растр</h2><div id="print"></div></section><section><h2>Бумага</h2><div id="paper"></div></section><section><button id="reset" data-icon="undo" class="outline full">Вернуть настройки НЭН</button></section></div>
+<div id="page" hidden><section><h2>Цвет фона</h2><div id="bg"></div></section><section><h2>Бумага</h2><div id="paper"></div></section><section><button id="reset" data-icon="undo" class="outline full">Вернуть настройки НЭН</button></section></div>
 </aside>
 </main>
 <input type="file" id="upload" accept="image/png,image/jpeg,image/webp" hidden><input type="file" id="project" accept=".json,.rastr" hidden>
@@ -316,7 +315,7 @@ function raster(l){
  }
  const rim=l.outline?distances(p,W,H):null;
  const tint=l.tint==='none'?null:l.tint.slice(1).match(/../g).map(x=>parseInt(x,16));
- const f=2*Math.PI/doc.step,dx=f*Math.cos(rad(doc.rotation)),dy=f*Math.sin(rad(doc.rotation)),power=doc.amount*l.strength/10000;
+ const f=2*Math.PI/doc.step,dx=f*Math.cos(rad(doc.rotation)),dy=f*Math.sin(rad(doc.rotation)),power=doc.screen===false?0:doc.amount*l.strength/10000;
  const alpha=new Uint8Array(W*H);
  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
   let j=i*4;
@@ -325,11 +324,11 @@ function raster(l){
   const dot=(Math.cos(dx*x+dy*y)+Math.cos(dy*x-dx*y))*.46;
   if(l.kind==='photo'){
    let v=clamp(((.299*p[j]+.587*p[j+1]+.114*p[j+2])/255-.5)*(1+l.contrast*.01)+.5+l.light*.01,0,1);
-   const screen=clamp((v-.5)*1.32+dot+.5,0,1);
-   v=clamp(v+power*1.18*(screen-v)*(.23+.77*4*v*(1-v)),0,1);
+   const screen=clamp(.5+(v-.5+dot*.52)*5,0,1);
+   v=clamp(v+Math.min(1,power)*(screen-v)*(.29+.71*4*v*(1-v)),0,1);
    const lum=.299*p[j]+.587*p[j+1]+.114*p[j+2];
    if(l.keepColor&&!tint&&!power&&!l.contrast&&!l.light)continue;
-   for(let z=0;z<3;z++)p[j+z]=tint?(v<.55?tint[z]*v/.55:tint[z]+(255-tint[z])*(v-.55)/.45):v*255+(l.keepColor?(p[j+z]-lum)*1.12:0)
+   for(let z=0;z<3;z++)p[j+z]=tint?(v<.55?tint[z]*v/.55:tint[z]+(255-tint[z])*(v-.55)/.45):v*255+(l.keepColor?(p[j+z]-lum):0)
   }else for(let z=0;z<3;z++)p[j+z]+=dot*power*220;
  }
  g.putImageData(pixels,0,0);return {c,alpha}
@@ -431,8 +430,8 @@ function properties(){
  head.append(thumb(l),nm);s.append(head);
  let text=el('textarea');text.rows=2;text.id='replacement';text.maxLength=1800;text.placeholder='Чем заменить? Например, чашкой кофе';text.setAttribute('aria-label','Описание замены');text.value=l.prompt;
  const replace=btn(team.connected?priceLabel('Заменить'):'Промпт для замены','spark','replace full',()=>generate('replace',text.value));
- if(l.cover){
-  s.append(el('small','sub','Цельная обложка. Выделите деталь лассо, чтобы двигать её отдельно.'));
+ if(l.cover||l.name==='Фотосцена'){
+  s.append(el('small','sub',l.cover?'Плоское изображение. Халфтон добавляет новый узор поверх исходника.':'Герои двигаются вместе. Чтобы отделить деталь, выберите её лассо.'));
  }else{
   replace.id="replaceTeam";s.append(text,replace)
  }
@@ -445,7 +444,7 @@ function properties(){
  s=section(out,l.kind==='photo'?'Обработка фото':'Цвет фигуры');
  if(l.kind!=='photo')swatches(s,l,'color');
  range(s,'Белая обводка',l,'outline',0,30,' px');
- range(s,'Растр',l,'strength',0,150,'%');
+ if(doc.screen!==false&&!l.cover)range(s,'Растр слоя',l,'strength',0,150,'%');
  if(l.kind==='photo'){
  range(s,'Контраст',l,'contrast',-70,80);range(s,'Яркость',l,'light',-50,50);
  s=section(out,'Тонировка');swatches(s,l,'tint',true);
@@ -455,7 +454,12 @@ function properties(){
 function pagePanel(){
  for(const id of ['bg','print','paper'])$(id).replaceChildren();
  swatches($('bg'),doc,'bg');
- range($('print'),'Шаг',doc,'step',3,20,' px');range($('print'),'Угол',doc,'rotation',0,90,'°');range($('print'),'Плотность',doc,'amount',0,80,'%');
+ $('pressEnabled').checked=doc.screen!==false;
+ $('print').hidden=doc.screen===false;
+ $('pressEnabled').onchange=()=>{remember();doc.screen=$('pressEnabled').checked;if(doc.screen&&doc.amount===0)doc.amount=54;refresh()};
+ range($('print'),'Размер точки',doc,'step',3,20,' px');
+ range($('print'),'Интенсивность',doc,'amount',0,80,'%');
+ range($('print'),'Угол',doc,'rotation',0,90,'°');
  range($('paper'),'Зерно',doc,'grain',0,30);range($('paper'),'Свет по центру',doc,'shade',0,35,'%')
 }
 function refresh(){
@@ -473,7 +477,10 @@ function limitSize(l){const {w,h}=dims(l),ratio=Math.max(w/doc.w/2.4,h/doc.h/2,M
 $('topic').oninput=e=>{doc.topic=e.target.value;syncIdeas();scheduleDraft()};
 $('topic').onchange=()=>{if(validTheme(doc.mood)==='auto')stylePicker()};
 $('objTab').onclick=()=>{editing=true;changeTab('obj')};$('pageTab').onclick=()=>changeTab('page');
-$('reset').onclick=()=>{remember();Object.assign(doc,defaults);refresh()};
+function printDefaults(w,h){
+ return {...defaults,step:Math.max(4,Math.round(Math.min(w,h)*.0076)),amount:44,grain:8,shade:0,screen:true}
+}
+$('reset').onclick=()=>{remember();Object.assign(doc,doc.flow==='print'?printDefaults(doc.w,doc.h):defaults);refresh()};
 $('up').onclick=()=>reorder(idx,idx+1);$('below').onclick=()=>reorder(idx,idx-1);
 $('flip').onclick=()=>{let l=active();if(l){remember();l.flip=!l.flip;redraw(l)}};
 $('delete').onclick=()=>{if(!active())return;remember();doc.layers.splice(idx,1);idx=Math.min(idx,doc.layers.length-1);refresh()};
@@ -612,51 +619,31 @@ const number=n=>n.toLocaleString('ru-RU');
 const setText=(button,text)=>{if(button)button.lastChild.textContent=text};
 const prices={low:25,medium:40};
 const priceLabel=label=>label+' · '+number(prices[$('quality').value])+' кр.';
-const coverPrices={ready:{price:10,priceEstimated:false},invent:{price:71,priceEstimated:true}};
-function switchBrief(next){
- if(job||!team.collageFlows||next===doc.flow)return;
- const previous=$('topic').value;
- doc.topic=doc.otherBrief??previous;
- doc.otherBrief=previous;doc.flow=next;
- $('topic').value=doc.topic;
- cost();scheduleDraft();$('topic').focus()
-}
-$('readyMode').onclick=()=>switchBrief('ready');
-$('inventMode').onclick=()=>switchBrief('invent');
-$('coverMood').onchange=()=>{doc.coverMood=validTheme($('coverMood').value);scheduleDraft()};
+const coverPrices={print:{price:40,priceEstimated:false}};
 function coverControls(){
- const first=!doc.flow;
- if(first){
-  doc.flow='ready';
-  if(doc.topic===$('topic').defaultValue&&!doc.layers.some(l=>l.cover)){
-   doc.topic='';$('topic').value=''
-  }
+ if(!doc.flow&&doc.topic===$('topic').defaultValue&&!doc.layers.some(l=>l.cover)){
+  doc.topic='';$('topic').value=''
  }
- const invent=doc.flow==='invent',mood=$('coverMood'),price=coverPrices[doc.flow];
+ doc.flow='print';
  $('story').classList.add('flows');
- $('storyTitle').textContent='Создать коллаж';
- $('briefModes').hidden=$('briefHint').hidden=mood.hidden=false;
- $('readyMode').setAttribute('aria-pressed',String(!invent));
- $('inventMode').setAttribute('aria-pressed',String(invent));
- $('briefHint').textContent=invent?'Введите тему или заголовок. Арт-директор выберет одну из трёх идей.':'Опишите, кто в кадре, что происходит и какие детали нужно сохранить.';
- $('topic').placeholder=invent?'Почему дети рано встают в выходные?':'Ребёнок смотрит снизу вверх на красную шапку с помпоном на кухонном столе. Рядом печенье.';
- $('topic').setAttribute('aria-label',invent?'Тема или заголовок':'Описание сцены');
- if(mood.options.length===1)for(const [key,name] of Object.entries(themeNames))mood.add(new Option(name,key));
- mood.value=validTheme(doc.coverMood);
+ $('storyTitle').textContent='Сюжет коллажа';
+ $('briefHint').hidden=false;
+ $('briefHint').textContent='Опишите действие, взгляд и важные детали. Фон и растр можно поменять после генерации.';
+ $('topic').placeholder='Девочка держит за кончик бороды Деда Мороза и с надеждой смотрит ему в глаза.';
+ $('topic').setAttribute('aria-label','Описание сцены');
  $('ideas').hidden=true;$('manual').hidden=true;
- setText($('sceneLoad'),'Загрузить коллаж');
- $('model').textContent='Magnific · Muse Image 2';
- const estimate=(price.priceEstimated?'≈ ':'')+number(price.price)+' кр.';
- setText($('generate'),team.connected?'Создать · '+estimate:'Войти по коду НЭН');
- $('flowHint').hidden=team.connected&&!price.priceEstimated;
- $('flowHint').textContent=team.connected?'Цена зависит от длины текста. На время работы резервируем '+number(price.price*2)+' кр.':'Одна обложка · '+estimate;
+ setText($('sceneLoad'),'Загрузить фото');
+ $('model').textContent='Magnific · Seedream 5.5';
+ const price=number(coverPrices.print.price)+' кр.';
+ setText($('generate'),team.connected?'Создать коллаж · '+price:'Войти по коду НЭН');
+ $('flowHint').hidden=team.connected;
+ $('flowHint').textContent='Одна фотосцена · '+price;
  $('cost').textContent=team.connected?'Осталось '+(team.estimated?'≈ ':'')+number(team.remaining)+' из '+number(team.limit)+' кр.':'Для генерации нужен код команды';
  $('sign').hidden=!team.connected;
 }
 function coverPayload(text){
- const mood=themeNames[validTheme(doc.coverMood)]||'';
- const aspect=doc.w===1080&&doc.h===1350?'4:5':sceneAspect();
- return {flow:doc.flow,text,mood,aspect}
+ const mood=validTheme(doc.mood)==='auto'?sceneTheme(text):doc.mood;
+ return {flow:'print',text,mood,aspect:doc.w===1080&&doc.h===1350?'4:5':sceneAspect()}
 }
 const ideaKey=()=>JSON.stringify([$('topic').value.trim(),+$('count').value,!!$('ownScene').checked]);
 let choices=[],choiceIndex=0,choiceKey='',thinking=null;
@@ -827,7 +814,7 @@ async function runTeam(ctx,resume){
    try{
     if(ctx.project!==doc||action==='replace'&&dest<0)throw Error('Проект изменился. Скачайте результат и загрузите его в нужный макет.');
     if(action==='recover')await previewRecovered(src,img);
-    else if(action==='cover')await openCover(src,text,payload.flow);
+    else if(action==='cover')await openPrint(src,text,payload.mood);
     else if(action==='scene')await composeScene(src,count,text,payload.idea);
     else{
      const part=await trim(src,true);
@@ -852,6 +839,62 @@ async function runTeam(ctx,resume){
 }
 
 const imageExtension=img=>img.type==='image/jpeg'?'.jpg':img.type==='image/png'?'.png':'.webp';
+// Seedream can leave broad opaque white patches attached to the transparent
+// margin. Only clear large, nearly pure-white regions at a cut edge. Preserve
+// textured whites, faces, highlights and small isolated details.
+function cleanMatte(d,w,h){
+ const n=w*h,seen=new Uint8Array(n),q=new Int32Array(n);
+ let transparent=0,cleared=0;
+ for(let i=0;i<n;i++)if(d[4*i+3]<35)transparent++;
+ if(transparent<n*.01)return 0;
+ function white(i){
+  const j=i*4;
+  return d[j+3]>16&&d[j]>=245&&d[j+1]>=245&&d[j+2]>=245;
+ }
+ for(let i=0;i<n;i++){
+  if(seen[i]||!white(i))continue;
+  let size=1,edge=0,pure=0;
+  q[0]=i;seen[i]=1;
+  for(let k=0;k<size;k++){
+   const j=q[k],x=j%w;
+   if(d[4*j]>=252&&d[4*j+1]>=252&&d[4*j+2]>=252)pure++;
+   if(x===0||x===w-1||j<w||j>=n-w||d[4*j+3]<96)edge++;
+   for(const a of [j-w,j+w,j-1,j+1]){
+    if(a<0||a>=n||seen[a]||Math.abs(a%w-x)>1)continue;
+    if(d[4*a+3]<17)edge++;
+    if(white(a)){seen[a]=1;q[size++]=a}
+   }
+  }
+  if(size<n*.002||pure<size*.35||(!edge&&(pure<size*.81||size<n*.006))||size>n*.60)continue;
+  for(let k=0;k<size;k++)d[4*q[k]+3]=0;
+  cleared+=size
+ }
+ return cleared
+}
+async function openPrint(src,text,mood){
+ const im=await decode(src),{w,h}=doc;
+ const c=newCanvas(im.width,im.height),g=c.getContext('2d',{willReadFrequently:true});
+ g.drawImage(im,0,0);
+ const frame=g.getImageData(0,0,c.width,c.height);
+ if(cleanMatte(frame.data,c.width,c.height)){
+  g.putImageData(frame,0,0);
+  const clean=c.toDataURL('image/png');
+  if(clean.length<=26000000){await decode(clean);src=clean}
+ }
+ const theme=validTheme(mood)==='auto'?sceneTheme(text):validTheme(mood);
+ const choice=validTheme(doc.mood)==='auto'&&theme===sceneTheme(text)?'auto':theme;
+ const keep=doc.styled&&(choice==='auto'?sceneTheme(doc.topic):validTheme(doc.mood))===theme;
+ const variant=keep?doc.variant||0:0,tone=keep&&doc.tone>=0?doc.tone:0;
+ const plan=artDirection(text,variant,{x:.61,y:.48},w,h,theme,tone);
+ const h0=coverHeight(im,w,h);
+ const focus=layer({name:'Фотосцена',prompt:text,src,keepColor:true,outline:Math.round(Math.min(w,h)*.009),
+  contrast:9,light:1,strength:100,x:.5,y:h0<1?1-h0/2:.5,h:h0},true);
+ const next={version:1,w,h,topic:text,name:text.slice(0,60)||'Коллаж НЭН',bg:plan.bg,flow:'print',mood:choice,
+  variant,tone,styled:true,...printDefaults(w,h),
+  layers:[...plan.shapes.map(s=>layer(s)),focus]};
+ remember();doc=next;idx=doc.layers.length-1;mode='obj';editing=false;zoom=1;
+ loadControls();refresh();notice('Сцена готова. Фон и печатный растр можно менять бесплатно.')
+}
 function coverHeight(im,w,h){
  // Crop only a narrow margin. On a large aspect change keep the entire scene.
  const scale=(w/h)/(im.width/im.height);
@@ -859,8 +902,8 @@ function coverHeight(im,w,h){
 }
 async function openCover(src,text,flow){
  const im=await decode(src),{w,h}=doc;
- const focus=layer({name:'Коллаж НЭН',src,keepColor:true,cover:true,outline:0,contrast:0,light:0,strength:0,h:coverHeight(im,w,h)},true);
- const next={version:1,w,h,topic:text,flow,otherBrief:doc.otherBrief,coverMood:doc.coverMood,
+ const focus=layer({name:'Коллаж НЭН',src,keepColor:true,cover:true,outline:0,contrast:0,light:0,strength:100,h:coverHeight(im,w,h)},true);
+ const next={version:1,w,h,topic:text,flow:'print',mood:validTheme(doc.mood),screen:false,
   name:text.slice(0,60)||'Обложка НЭН',bg:'#252527',...defaults,grain:0,shade:0,layers:[focus]};
  remember();doc=next;idx=0;mode='obj';editing=false;zoom=1;
  loadControls();refresh();notice('Коллаж готов. Можно скачать PNG или выделить деталь лассо.')
@@ -870,11 +913,13 @@ async function openCover(src,text,flow){
 async function previewRecovered(src,img){
  const im=await decode(src),ratio=im.width/im.height;
  if(team.coverMode){
-  const flow=team.coverMode;
+  const flow=team.coverMode,mood=team.printMood;
   const panel=modal('Последняя обложка'),view=el('img');
   view.src=src;view.alt='Цельный коллаж';view.style.cssText='max-width:100%;max-height:44vh;display:block;margin:auto';
   panel.append(view,btn('Открыть на холсте',null,'blue full mt',async()=>{
-   await openCover(src,$('topic').value.trim(),flow);$('modal').close()
+   if(flow==='print')await openPrint(src,$('topic').value.trim()||'Фотосцена',mood);
+   else await openCover(src,$('topic').value.trim(),flow);
+   $('modal').close()
   }),btn('Скачать исходник','down','outline full mt',()=>save(img,imageExtension(img))));
   return
  }
@@ -912,7 +957,13 @@ $('sceneFile').onchange=async e=>{
  try{
   if(file.size>18000000)throw Error('Максимальный размер — 18 МБ.');
   const src=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(file)});
-  if(team.collageFlows)await openCover(src,$('topic').value.trim(),doc.flow);
+  if(team.collageFlows){
+   const im=await decode(src),g=newCanvas(128,128).getContext('2d');g.drawImage(im,0,0,128,128);
+   const p=g.getImageData(0,0,128,128).data;
+   let blank=0;for(let i=3;i<p.length;i+=4)if(p[i]<20)blank++;
+   if(blank>200)await openPrint(src,$('topic').value.trim()||'Фотосцена',doc.mood);
+   else await openCover(src,$('topic').value.trim(),'upload')
+  }
   else await composeScene(src,+$('count').value,$('topic').value.trim()||'Новый коллаж',currentIdea())
  }catch(e){notice(e.message)}
 };
@@ -950,6 +1001,10 @@ function motif(g,l,w,h){
  if(shape==='snow'){
   for(const [x,y,r] of [[5,12,1],[9,57,.8],[23,28,.8],[36,9,.5],[53,15,.7],[68,6,.45],[74,68,1],[88,42,.7],[96,25,1.3],[92,73,.6],[3,80,.5],[62,29,.55],[19,82,.6]])disk(x,y,r);
   for(const [x,y,r] of [[14,35,5],[81,18,6],[91,60,3.8],[29,7,2.4],[6,69,2.5]])point(x,y,r)
+ }
+ if(shape==='bauble'){
+  g.beginPath();g.arc(50,50,48,0,Math.PI*2);g.fill();
+  g.fillRect(43,0,14,6)
  }
  if(shape==='pine')fill('M48 0 L80 35 L65 32 L91 61 L72 57 L100 91 L55 87 L55 100 H42 V87 L0 96 L26 61 L7 66 L33 33 L16 38 Z');
  if(shape==='beam')fill('M0 48 L100 0 L100 98 Z');
@@ -1040,7 +1095,7 @@ const themes={
  party:[['#ff559a','#ffdf1e','#fff2bc'],['#5049da','#ff773e','#fff765'],['#231e35','#fd51a8','#86ffde']],
  minimal:[['#f4f4f7','#26272b','#fb6b49'],['#242328','#f1ede7','#ffa8c6'],['#ede9f4','#837593','#333444']],
 
- holiday:[['#12604b','#ff554f','#ffedd3'],['#ba2e3b','#00654d','#fff3d4'],['#152f37','#17a371','#ffd65c']],
+ holiday:[['#00604d','#fa3049','#ffedd3'],['#ba2e3b','#00654d','#fff3d4'],['#152f37','#17a371','#ffd65c']],
  quiet:[['#312d39','#96869f','#ffccda'],['#897b8e','#302937','#f7d8cb'],['#2a2a30','#6b7baf','#c4c6ff']],
  night:[['#202036','#707ffc','#ffdc5a'],['#514982','#25253c','#fff0ad']],
  warm:[['#ffaec6','#ff5193','#fff1bb'],['#29272c','#ff629c','#ffaec6'],['#ff6841','#ffc2cd','#fff7db']],
@@ -1133,12 +1188,24 @@ function artDirection(text,variant,focus,w,h,choice='auto',tone=-1){
   const extra=plans[theme],index=v-(schemeCount-extra.length);
   if(index>=0){for(const draw of extra[index])draw()}
   else if(theme==='holiday'){
-  if(v===0)square('Ель из бумаги','pine',a,far,.42,.95,side*7);
-  if(v===1)put('Лента','split',a,.5,.45,1.16,1.36);
+  if(v===0){
+   const r=.34;
+   const size=.68*unit;
+   pieces.push({name:'Нить',kind:'polygon',x:r,y:.15-size*.07,w:.0022,h:.42,color:a,angle:0,points:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],decoration:true,strength:0});
+   square('Ёлочный шар','bauble',a,r,.47,.68,0);
+   pieces[1].strength=47;
+   return {theme,tone,bg,shapes:pieces}
+  }
+  if(v===1){
+   const points=Array.from({length:10},(_,i)=>{const t=i*Math.PI/5-Math.PI/2,r=i%2?.222:.5;return {x:.5+Math.cos(t)*r,y:.5+Math.sin(t)*r}});
+   pieces.push({name:'Звезда',kind:'polygon',x:.326,y:.432,w:unit*1.03/ratio,h:unit*1.03,color:a,angle:12,points,decoration:true,strength:58});
+   return {theme,tone,bg,shapes:pieces}
+  }
+
   if(v===2)square('Луна','lune',b,far,.33,.56,-20);
   put('Снежный склон','drift',v===2?a:b,.5,.945,1.14,.42,0,18);
   put('Первый снег','snow',v===2?'#fff5df':b,.5,.45,1.02,.92,0,8);
-  if(v===0)shadow('#0c4237');
+
  }else if(theme==='quiet'){
   if(v===0)put('Разрыв бумаги','torn',a,.5,.86,1.11,.78,-4,18);
   if(v===1)put('Свет из двери','beam',a,.5,.46,1.05,.97,0,18);
@@ -1391,14 +1458,18 @@ function stylePicker(){
  const section=document.querySelector('.styles');
  if(section){
   section.hidden=doc.layers.some(l=>l.cover&&!l.hidden);
-  if(section.hidden)return
+
  }
  const mood=$('mood'),options=$('looks'),paints=$('paints');
  if(!mood.options.length){
   for(const [key,name] of Object.entries({auto:'По сюжету',...themeNames}))mood.add(new Option(name,key));
-  mood.onchange=()=>restyle(0,mood.value,-1)
+  mood.onchange=()=>{
+   if(doc.layers.some(l=>l.cover&&!l.hidden)){remember();doc.mood=validTheme(mood.value);scheduleDraft();return}
+   restyle(0,mood.value,-1)
+  }
  }
  mood.value=validTheme(doc.mood);
+ if(section?.hidden)return;
  mood.options[0].textContent='Авто · '+themeNames[sceneTheme(doc.topic)];
  options.replaceChildren();paints.replaceChildren();
  const variant=(doc.variant||0)%schemeCount;
@@ -1525,11 +1596,116 @@ async function slicePhotos(scene,mask){
  if(layers.length>24)throw Error('Сначала освободите место в списке слоёв. Максимум 24.');
  return {layers,idx:layers.indexOf(piece)}
 }
+let maskWorker,maskIdle;
+function stopMask(){maskWorker?.terminate();maskWorker=null;clearTimeout(maskIdle)}
+function neuralMask(input,signal){
+ return new Promise((ok,no)=>{
+  if(signal.aborted||location.protocol==='file:'||!globalThis.Worker)return no(Error('offline'));
+  clearTimeout(maskIdle);
+  const worker=maskWorker??=new Worker('./object-mask.js',{type:'module'});
+  const fail=()=>{stopMask();finish(null)};
+  const timeout=setTimeout(fail,40000);
+  function finish(data){
+   clearTimeout(timeout);signal.removeEventListener('abort',fail);
+   worker.onmessage=worker.onerror=null;
+   if(!data)return no(Error('no mask'));
+   maskIdle=setTimeout(stopMask,90000);ok(data)
+  }
+  signal.addEventListener('abort',fail,{once:true});
+  worker.onerror=fail;
+  worker.onmessage=e=>e.data?.data?finish(e.data.data):fail();
+  worker.postMessage(input)
+ })
+}
+// If the model cannot load, propagate foreground and background seeds through
+// similar colours. Sharp boundaries cost more than moving along a surface.
+function edgeMask(p,w,h,inside,seed){
+ const n=w*h,fore=new Float32Array(n).fill(1e8),back=fore.slice();
+ const vx=new Float32Array(n),vy=new Float32Array(n);
+ const colorCost=(a,b)=>{
+  const i=a*4,j=b*4;
+  const delta=Math.max(Math.abs(p[i]-p[j]),Math.abs(p[i+1]-p[j+1]),Math.abs(p[i+2]-p[j+2]),Math.abs(p[i+3]-p[j+3]));
+  return .34+Math.min(1e4,delta*delta*.14)
+ };
+ let area=0,clear=0;
+ for(let j=0;j<n;j++){
+  const x=j%w,y=Math.floor(j/w),empty=p[4*j+3]<64;
+  if(x)vx[j]=colorCost(j,j-1);
+  if(y)vy[j]=colorCost(j,j-w);
+  if(!inside[j]||empty||x===0||y===0||x===w-1||y===h-1)back[j]=0;
+  if(inside[j]){
+   area++;if(empty)clear++;
+   else if((x-seed[0])**2+(y-seed[1])**2<Math.max(4,Math.min(w,h)*.07)**2)fore[j]=0
+  }
+ }
+ // A separate island on alpha already has an exact outline. Allow the
+ // gesture to miss a little hair, and keep objects touching the image edge.
+ if(clear>area*.12){
+  const q=new Int32Array(n),out=new Uint8Array(n);
+  const start=seed[1]*w+seed[0];
+  q[0]=start;out[start]=255;
+  let count=1,hits=0;
+  for(let k=0;k<count;k++){
+   const j=q[k];hits+=inside[j];
+   for(const a of [j-w,j+w,j-1,j+1]){
+    if(a<0||a>=n||out[a]||Math.abs(j%w-a%w)>1||p[a*4+3]<49)continue;
+    q[count++]=a;out[a]=255
+   }
+  }
+  if(hits>area*.08&&hits>count*.88)return out
+ }
+ for(const dist of [fore,back])for(let sweep=0;sweep<4;sweep++){
+  for(let j=w;j<n;j++)if(j%w)dist[j]=Math.min(dist[j],dist[j-1]+vx[j],dist[j-w]+vy[j]);
+  for(let j=n-w-1;j>=0;j--)if(j%w<w-1)dist[j]=Math.min(dist[j],dist[j+1]+vx[j+1],dist[j+w]+vy[j+w])
+ }
+ const out=new Uint8Array(n);
+ let count=0;
+ for(let j=0;j<n;j++)if(inside[j]&&p[4*j+3]>64&&(fore[j]<back[j]*1.18||clear>area*.12&&back[j]>800)){out[j]=255;count++}
+ if(count<area*.035||count>area*.985)throw Error('Не вижу границу. Обведите один предмет с небольшим запасом или выберите «Вручную».');
+ return out
+}
+async function findObject(scene,points,signal){
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),a=Math.min(...xs),b=Math.min(...ys),c=Math.max(...xs),e=Math.max(...ys);
+ if(c-a<7||e-b<7)throw Error('Обведите предмет целиком, с небольшим запасом.');
+ const pad=Math.max(c-a,e-b)*.16;
+ const x=Math.floor(Math.max(0,a-pad)),y=Math.floor(Math.max(0,b-pad));
+ const W=Math.ceil(Math.min(scene.w,c+pad))-x,H=Math.ceil(Math.min(scene.h,e+pad))-y;
+ const k=Math.min(1,850/Math.max(W,H)),w=Math.ceil(W*k),h=Math.ceil(H*k),n=w*h;
+ const g=newCanvas(w,h).getContext('2d',{willReadFrequently:true});
+ const project=([u,v])=>[(u-x)*w/W,(v-y)*h/H];
+ drawContours(g,[{points:points.map(project)}]);
+ const region=g.getImageData(0,0,w,h).data;
+ g.clearRect(0,0,w,h);g.drawImage(scene.image,x,y,W,H,0,0,w,h);
+ const rgba=g.getImageData(0,0,w,h),p=rgba.data,rgb=new Uint8ClampedArray(n*3),inside=new Uint8Array(n);
+ const box=[...project([a,b]),...project([c,e])];
+ let point,nearest=Infinity;
+ for(let j=0;j<n;j++){
+  const u=j%w,v=Math.floor(j/w),alpha=p[4*j+3]/255;
+  for(let z=0;z<3;z++)rgb[3*j+z]=p[4*j+z]*alpha+161*(1-alpha);
+  if(region[4*j+3]<128)continue;
+  inside[j]=1;
+  const dist=(u-(box[0]+box[2])/2)**2+(v-(box[1]+box[3])/2)**2;
+  if(alpha>.5&&dist<nearest){point=[u,v];nearest=dist}
+ }
+ if(!point)throw Error('Внутри контура нет фотографии.');
+ let data,local=false;
+ try{data=await neuralMask({rgb,w,h,box,point,inside},signal)}
+ catch{signal.throwIfAborted();data=edgeMask(p,w,h,inside,point);local=true}
+ let found=0;
+ for(let j=0;j<n;j++){
+  const visible=data[j]&&p[j*4+3]>48;
+  p[4*j+3]=visible?255:0;if(visible)found++
+ }
+ if(found<12)throw Error('Предмет не найден. Попробуйте обвести его чуть ближе.');
+ g.putImageData(rgba,0,0);
+ return {mask:g.canvas,x,y,W,H,points:[],local}
+}
 function drawContours(g,strokes,open=[]){
  g.clearRect(0,0,g.canvas.width,g.canvas.height);
- for(const {points,subtract} of strokes.concat(open)){
-  if(points.length<3)continue;
+ for(const {points,subtract,mask,x,y,W,H} of strokes.concat(open)){
+  if(!mask&&points.length<3)continue;
   g.globalCompositeOperation=subtract?'destination-out':'source-over';
+  if(mask){g.drawImage(mask,x,y,W,H);continue}
   g.beginPath();for(const [x,y] of points)g.lineTo(x,y);
   g.closePath();g.fillStyle='white';g.fill('evenodd')
  }
@@ -1546,15 +1722,17 @@ function separateLayer(old){
  if(photos.length>1)scope.add(new Option('Все видимые фото','all'));
  photos.forEach((l,i)=>scope.add(new Option((i+1)+' · '+l.name.slice(0,30),i)));
  if(photos.includes(old))scope.value=String(photos.indexOf(old));
- let scene,zoom=1,tool='free',subtract=false,strokes=[],redo=[],points=[],dragging=null,locked=false;
+ const lifetime=new AbortController();
+ let scene,zoom=1,tool='smart',subtract=false,strokes=[],redo=[],points=[],dragging=null,locked=false;
  const toolBtn=(title,fn)=>btn(title,null,'outline',fn);
- const free=toolBtn('Лассо',()=>select('free')),poly=toolBtn('По точкам',()=>select('poly')),pan=toolBtn('Рука',()=>select('pan'));
+ const smart=toolBtn('По объекту',()=>select('smart'));
+ const free=toolBtn('Вручную',()=>select('free')),poly=toolBtn('По точкам',()=>select('poly')),pan=toolBtn('Рука',()=>select('pan'));
  const add=toolBtn('+ Выделить',()=>operation(false)),sub=toolBtn('− Вычесть',()=>operation(true));
  const back=toolBtn('Назад',()=>{if(points.length)points.pop();else if(strokes.length)redo.push(strokes.pop());paintMask()});
  const forward=toolBtn('Вернуть',()=>{if(redo.length)strokes.push(redo.pop());paintMask()});
  const clear=toolBtn('Сбросить',()=>{points=[];strokes=[];redo=[];paintMask()});
  const ok=btn('Отделить объект',null,'blue',async()=>{
-  if(locked)return;finish();
+  if(locked||dragging)return;finish();
   if(!strokes.length)return;
   locked=true;bar.inert=foot.inert=true;tip.textContent='Отделяю выделение…';
   try{
@@ -1568,7 +1746,7 @@ function separateLayer(old){
  });
  ok.id='cutApply';
  const zoomLabel=toolBtn('100%',()=>magnify(1));
- bar.append(scope,free,poly,pan,el('div','gap'),add,sub);
+ bar.append(scope,smart,free,poly,pan,el('div','gap'),add,sub);
  foot.append(back,forward,clear,el('div','gap'),toolBtn('−',()=>magnify(zoom/1.5)),zoomLabel,toolBtn('+',()=>magnify(zoom*1.5)),ok);
  vp.append(draw);panel.append(bar,vp,tip,foot);
  function finish(){
@@ -1597,13 +1775,13 @@ function separateLayer(old){
  }
  scope.onchange=init;
  function paintMask(){
-  for(const [b,on] of [[free,tool==='free'],[poly,tool==='poly'],[pan,tool==='pan'],[add,!subtract],[sub,subtract]]){
+  for(const [b,on] of [[smart,tool==='smart'],[free,tool==='free'],[poly,tool==='poly'],[pan,tool==='pan'],[add,!subtract],[sub,subtract]]){
    b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))
   }
   draw.style.cursor=tool==='pan'?'grab':'crosshair';
   back.disabled=clear.disabled=!(points.length||strokes.length);forward.disabled=!redo.length||points.length>0;
   ok.disabled=!(strokes.some(s=>!s.subtract)||(points.length>=3&&!subtract));
-  tip.textContent=tool==='pan'?'Перетаскивайте картинку. Колёсико меняет масштаб.':
+  tip.textContent=tool==='smart'?(strokes.length?(strokes.at(-1).mask?(strokes.at(-1).local?'По границам · модель недоступна. ':'ИИ · объект выделен. '):'')+'Проверьте фиолетовую маску. «Вручную» добавляет или вычитает детали. Скрытые части фото не восстанавливаются.':'Обведите предмет или протяните рамку по диагонали. Модель загрузится один раз. Фото остаётся в браузере · 0 кр.'):tool==='pan'?'Перетаскивайте картинку. Колёсико меняет масштаб.':
    (tool==='poly'?'Ставьте точки по краю. Двойной щелчок или Enter замкнёт контур.':'Обведите предмет мышью или пальцем. Каждый новый контур добавляет область.')+
    ' Для уточнения выберите «Вычесть». Колёсико меняет масштаб.';
   const pixel=scene.w/Math.max(1,draw.getBoundingClientRect().width);
@@ -1632,14 +1810,31 @@ function separateLayer(old){
  draw.onpointermove=e=>{
   if(dragging?.id!==e.pointerId)return;
   if(tool==='pan'){vp.scrollLeft=dragging.sx+dragging.x-e.clientX;vp.scrollTop=dragging.sy+dragging.y-e.clientY}
-  if(tool==='free')mark(e)
+  if(tool==='free'||tool==='smart')mark(e)
  };
- draw.onpointerup=e=>{
+ draw.onpointerup=async e=>{
   if(dragging?.id!==e.pointerId)return;
+  dragging=null;
   if(tool==='free'){mark(e);finish()}
-  dragging=null
+  if(tool==='smart'){
+   mark(e);let path=points;points=[];
+   if(path.length<2){paintMask();return}
+   const [x0,y0]=path[0],[x1,y1]=path.at(-1),dx=x1-x0,dy=y1-y0;
+   if(Math.min(Math.abs(dx),Math.abs(dy))>=7&&path.every(([x,y])=>Math.abs((x-x0)*dy-(y-y0)*dx)<.12*Math.abs(dx*dy))){
+    path=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+   }
+   if(path.length<3){paintMask();return}
+   locked=true;bar.inert=foot.inert=true;ok.disabled=true;
+   tip.textContent='Ищу границы объекта на этом устройстве… Первый запуск может занять до 40 секунд.';
+   try{
+    const result=await findObject(scene,path,lifetime.signal);
+    if(lifetime.signal.aborted)return;
+    strokes.push({...result,subtract});redo=[];paintMask()
+   }catch(error){if(!lifetime.signal.aborted){paintMask();tip.textContent=error.message}}
+   finally{locked=false;bar.inert=foot.inert=false}
+  }
  };
- draw.onpointercancel=()=>{dragging=null;if(tool==='free')points=[];paintMask()};
+ draw.onpointercancel=()=>{dragging=null;if(tool==='free'||tool==='smart')points=[];paintMask()};
  draw.ondblclick=()=>{if(tool==='poly')finish()};
  vp.addEventListener('wheel',e=>{if(locked||dragging)return;e.preventDefault();magnify(zoom*(e.deltaY<0?1.22:1/1.22),e)},{passive:false});
  const keys=e=>{
@@ -1649,7 +1844,7 @@ function separateLayer(old){
   else if(e.key==='Backspace'){e.preventDefault();back.click()}
  };
  $('modal').addEventListener('keydown',keys);
- $('modal').addEventListener('close',()=>{$('modal').removeEventListener('keydown',keys);if(draw.isConnected)panel.replaceChildren()},{once:true});
+ $('modal').addEventListener('close',()=>{lifetime.abort();$('modal').removeEventListener('keydown',keys);if(draw.isConnected)panel.replaceChildren()},{once:true});
  init()
 }
 function planSheet(parts,text,idea){
@@ -1742,7 +1937,7 @@ function swap(i,src,description,name){
 async function generate(action,text){
  if(job)return;text=text.trim();
  if(action==='scene'&&team.collageFlows&&!team.connected)return $('sign').click();
- if(!text)return notice(action==='scene'?(doc.flow==='ready'?'Опишите свою идею':'Напишите тему статьи'):'Опишите новый объект');
+ if(!text)return notice(action==='scene'?(team.collageFlows?'Опишите свой сюжет':'Напишите тему статьи'):'Опишите новый объект');
  if(team.connected){if(action==='add'&&doc.layers.length>=24)return notice('Максимум 24 слоя');return startTeam(action,text)}
  return manual(action,text);
 }
@@ -1797,9 +1992,13 @@ async function openProject(file){
  for(let l of layers)if(l.kind==='photo')await decode(l.src);
  const next={w:p.w,h:p.h,mood:validTheme(p.mood),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:-1,styled:!!p.styled,variant:numeric(p.variant,0,0,1000000),name:String(p.name||'Коллаж').slice(0,64),topic:String(p.topic||'').slice(0,1600),version:1,layers,bg:col(p.bg),step:numeric(p.step,7,3,20),rotation:numeric(p.rotation,45,0,90),amount:numeric(p.amount,35,0,80),grain:numeric(p.grain,10,0,30),shade:numeric(p.shade,12,0,35)};
  if(validLayout(next,p.layout))next.layout=p.layout;
- if(p.flow==='ready'||p.flow==='invent'){
-  next.flow=p.flow;next.coverMood=validTheme(p.coverMood);
-  if(typeof p.otherBrief==='string')next.otherBrief=p.otherBrief.slice(0,1600)
+ if(p.flow==='print'||p.flow==='ready'||p.flow==='invent'){
+  next.flow='print';
+  if(!p.mood)next.mood=validTheme(p.coverMood);
+ }
+ next.screen=p.screen!==false;
+ if(p.screen===undefined&&layers.some(l=>l.cover&&l.strength===0)){
+  next.screen=false;for(const l of layers)if(l.cover&&!l.strength)l.strength=100
  }
  remember();doc=next;doc.layers.forEach(limitSize);idx=layers.findIndex(l=>l.kind==='photo');editing=false;mode='obj';loadControls();refresh();notice('Проект открыт')
  }catch(e){notice(e instanceof SyntaxError?'Нужен файл проекта .rastr.json':e.message)}

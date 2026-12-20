@@ -5,9 +5,9 @@ import {DatabaseSync} from 'node:sqlite';
 import worker,{TeamBudget,period} from '../worker.mjs';
 import {readFileSync} from 'node:fs';
 import {Script,runInNewContext} from 'node:vm';
-import {imageRequest} from '../request.mjs';
+import {imageRequest,printRequest} from '../request.mjs';
 import {parseIdeas} from '../ideas.mjs';
-import {coverRequest,coverResult,coverPrice} from '../flows.mjs';
+import {coverResult} from '../flows.mjs';
 
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
@@ -43,80 +43,70 @@ function setup(t){
  t.after(()=>{globalThis.fetch=saved;db.close()});
  return {api,login,a,b,env,stats,state,job:()=>({...draft,id:crypto.randomUUID(),price:stats.price,month:period()})}
 }
-test('Cover templates only accept the two modes and the supported formats',()=>{
+test('Print uses one clean photo and only known themes and formats',()=>{
+ const text='Девочка держит бороду Деда Мороза';
  for(const aspect of ['16:9','4:3','4:5','1:1','9:16']){
-  const ready=coverRequest({flow:'ready',text:' Белый помпон ',aspect,mood:'Новогоднее',url:'ignored'});
-  const invent=coverRequest({flow:'invent',text:'Про детей',aspect,mood:'Смешное'});
-  assert.notEqual(ready.path,invent.path);
-  assert.deepEqual(ready.payload.inputs,{scena:'Белый помпон\nНастроение — Новогоднее.',format:aspect});
-  assert.deepEqual(invent.payload.inputs,{tema:'Про детей',nastroenie:'Смешное',format:aspect});
+  const payload=printRequest({text,aspect,mood:'holiday',url:'ignored',count:9});
+  assert.equal(payload.count,1);assert.equal(payload.resolution,'2k');
+  assert.equal(payload.transparent_background,true);assert.equal(payload.aspect_ratio,aspect);
+  assert.ok(payload.prompt.includes(text));assert.match(payload.prompt,/New Year/);
+  assert.match(payload.prompt,/no dots/i);assert.equal(payload.url,undefined);
  }
- for(const overrides of [{flow:'__proto__'},{flow:'custom'},{aspect:'3:4'},{text:' '},{mood:{}},{text:'я'.repeat(1601)}])
-  assert.throws(()=>coverRequest({flow:'ready',text:'Да',aspect:'4:5',...overrides}));
+ for(const overrides of [{aspect:'3:4'},{text:' '},{mood:{}},{mood:'__proto__'},{text:'я'.repeat(1601)}])
+  assert.throws(()=>printRequest({text,mood:'warm',aspect:'4:5',...overrides}));
+});
+test('Print checks price, submits once and remembers the private result and mood',async t=>{
+ const {api,login,a,b,state,stats,job}=setup(t),key=await login(a),other=await login(b);
+ stats.price=40;
+ const item={...job(),flow:'print',aspect:'16:9',mood:'holiday'};
+ assert.equal((await (await api('quote',item,key)).json()).price,40);
+ assert.equal(stats.paid,0);
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.deepEqual(stats.payload,printRequest(item));
+ assert.equal((await api('generate',item,key)).status,409);
+ assert.equal((await api('result',item,other)).status,404);
+ assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
+ const info=await (await api('status',{},key)).json();
+ assert.equal(info.coverMode,'print');assert.equal(info.printMood,'holiday');
+ assert.equal(info.sceneCount,0);assert.equal(info.latestId,item.id);
+ assert.equal(state.balance().remaining,4960);assert.equal(stats.paid,1);
+});
+test('Stale Muse clients, changed prices and insufficient funds never start a print',async t=>{
+ const {api,login,a,state,stats,job}=setup(t),key=await login(a);
+ stats.price=40;
+ const item={...job(),aspect:'4:5',flow:'print',mood:'warm'};
+ for(const flow of ['invent','ready','custom'])assert.equal((await api('generate',{...item,flow},key)).status,409);
+ stats.price=41;
+ assert.equal((await (await api('generate',item,key)).json()).price,41);
+ stats.price=40;stats.certainty='variable';
+ assert.equal((await api('generate',item,key)).status,409);
+ stats.certainty='exact';
+ assert.ok(state.reserve(crypto.randomUUID(),'team',4961));
+ assert.equal((await api('generate',item,key)).status,409);
+ assert.equal(state.balance().remaining,39);assert.equal(stats.paid,0);
+});
+test('Legacy Muse covers remain downloadable, private and charged once',async t=>{
  assert.deepEqual(coverResult({all_terminal:false,results:[{identifier:'partial'}]}),{pending:true});
  assert.deepEqual(coverResult({all_terminal:true,steps:[{identifier:'ref'}]}),{failed:true});
  assert.deepEqual(coverResult({status:'failed',results:[{identifier:'partial'}]}),{failed:true});
- assert.deepEqual(coverResult({all_terminal:true,results:[],outputs:{'output-1':{creations:[{identifier:'done'}]}}}).id,'done');
- assert.equal(coverPrice({credits:10,certainty:'variable'},'ready'),null);
- assert.equal(coverPrice({credits:10,certainty:'unsupported'},'invent'),null);
- assert.equal(coverPrice({credits:10,certainty:'exact',available:false},'ready'),null);
- assert.equal(coverPrice({credits:10,steps:[{credits:10,element_type:'image-generator'}]},'ready').estimated,false);
-});
-test('Ready cover validates, submits once, keeps recovery private and downloads the finished file',async t=>{
- const {api,login,a,b,state,job}=setup(t),key=await login(a),other=await login(b);
- const item={...job(),flow:'ready',aspect:'16:9',price:10};
- const regular=globalThis.fetch;
- let paid=0,polls=0,validated;
- globalThis.fetch=async (url,options)=>{
-  if(url.includes('/flows/runs/')){
-   assert.ok(url.endsWith('/flows/runs/run-1'));
-   return Response.json({data:++polls===1?{all_terminal:false}:{all_terminal:true,results:[{creation_id:'final'}]}});
-  }
-  if(!url.includes('/flows/'))return regular(url,options);
-  if(url.endsWith('?dry_run=true')){
-   validated=options.body;
-   return Response.json({data:{credits:10,certainty:'exact'}});
-  }
-  assert.equal(options.body,validated);
-  assert.deepEqual(JSON.parse(validated),{inputs:{scena:draft.text,format:'16:9'}});
-  paid++;return Response.json({data:{workflow_run_identifier:'run-1'}},{status:202});
- };
- assert.equal((await (await api('quote',item,key)).json()).price,10);
- assert.equal(paid,0);
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal((await api('generate',item,key)).status,409);
- assert.equal((await api('result',item,other)).status,404);
- assert.equal((await api('result',item,key)).status,202);
- assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
- assert.equal((await (await api('status',{},key)).json()).coverMode,'ready');
- assert.equal(state.balance().remaining,4990);assert.equal(paid,1);
-});
-test('Invent checks price changes, only retries dry runs, reserves and reconciles the receipt once',async t=>{
- const {api,login,a,state,job}=setup(t),key=await login(a);
- const item={...job(),flow:'invent',aspect:'4:5',price:71,priceEstimated:true};
- let paid=0,validated,charged,price=71;
+ assert.equal(coverResult({all_terminal:true,results:[],outputs:{'output-1':{creations:[{identifier:'done'}]}}}).id,'done');
+ const {api,login,a,b,state,job}=setup(t),key=await login(a),item=job();
+ const member=state.one('SELECT member FROM sessions LIMIT 1').member;
+ const other=await login(b);
+ assert.ok(state.reserve(item.id,member,142));
+ state.rows('UPDATE jobs SET remote=? WHERE id=?','x',item.id);
+ state.rows('INSERT INTO covers (id,mode,estimate) VALUES(?,?,?)',item.id,'invent',71);
+ let charged,polls=0;
  globalThis.fetch=async (url,opts)=>{
   if(url.startsWith('https://img.freepik.com/')){
    assert.equal(opts.headers,undefined);
    return new Response(new Uint8Array([255,216,255]),{headers:{'content-type':'image/jpeg'}});
   }
-  if(url.endsWith('/flows/runs/x'))return Response.json({data:{all_terminal:true,charged_credits:charged,outputs:[{url:'https://img.freepik.com/done.jpg'}]}});
-  if(url.endsWith('?dry_run=true')){
-   if(JSON.parse(opts.body).inputs.tema)return new Response('',{status:422});
-   validated=opts.body;
-   return Response.json({data:{credits:price,certainty:'variable'}});
-  }
-  assert.equal(opts.body,validated);
-  paid++;return Response.json({data:{run_id:'x'}});
+  assert.ok(url.endsWith('/flows/runs/x'));
+  return Response.json({data:{all_terminal:++polls>1,charged_credits:charged,outputs:[{url:'https://img.freepik.com/done.jpg'}]}});
  };
- assert.equal((await api('generate',{...item,priceEstimated:false},key)).status,409);
- price=73;
- assert.equal((await (await api('generate',item,key)).json()).price,73);
- price=null;
- assert.equal((await api('generate',item,key)).status,409);
- assert.equal(paid,0);
- price=71;
- assert.equal((await api('generate',item,key)).status,202);
+ assert.equal((await api('result',item,other)).status,404);
+ assert.equal((await api('result',item,key)).status,202);
  assert.equal(state.balance().remaining,4858);
  assert.equal((await api('result',item,key)).headers.get('content-type'),'image/jpeg');
  assert.equal(state.balance().remaining,4929);assert.equal(state.balance().estimated,true);
@@ -124,19 +114,17 @@ test('Invent checks price changes, only retries dry runs, reserves and reconcile
  assert.equal((await api('result',item,key)).status,200);
  charged=202;await api('result',item,key);
  assert.equal(state.balance().remaining,4938);assert.equal(state.balance().estimated,false);
- assert.equal(paid,1);
 });
-test('Invent checks the available team allowance including its buffer',async t=>{
- const {api,login,a,state,job}=setup(t),key=await login(a);
- assert.ok(state.reserve(crypto.randomUUID(),'team',4900));
- let paid=0;
- globalThis.fetch=async url=>{
-  if(!url.endsWith('?dry_run=true'))paid++;
-  return Response.json({credits:71,certainty:'estimated'});
- };
- assert.equal((await api('generate',{...job(),aspect:'1:1',flow:'invent',price:71,priceEstimated:true},key)).status,409);
- assert.equal(state.balance().remaining,100);assert.equal(paid,0);
+test('Removing residual white matte keeps tiny highlights and opaque images',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function cleanMatte'),script.indexOf('async function openPrint')),env);
+ const data=new Uint8ClampedArray(100*100*4).fill(255);
+ assert.equal(env.cleanMatte(data,100,100),0);
+ data.fill(0);data.fill(255,0,500);data.fill(255,4000,4008);
+ assert.equal(env.cleanMatte(data,100,100),125);
+ assert.equal(data[3],0);assert.equal(data[4003],255);
 });
+
 test('Public editor, denied API without login, revocation and logout',async t=>{
  const {api,login,env,a,b,stats,job}=setup(t);
  assert.equal((await api('generate',job())).status,401);
@@ -475,7 +463,7 @@ test('Seasonal and sensitive treatments differ, and a manual cut respects rotati
  const {artDirection,placeCut}=engine(),focus={x:.62,y:.7};
  const holiday=artDirection('Новый год',0,focus,1200,630),quiet=artDirection('Смерть близкого',0,focus,1200,630);
  assert.notEqual(holiday.bg,quiet.bg);
- assert.ok(holiday.shapes.some(s=>s.motif==='snow'));assert.ok(!quiet.shapes.some(s=>s.motif==='snow'));
+ assert.ok(holiday.shapes.some(s=>s.motif==='bauble'));assert.ok(artDirection('Новый год',2,focus,1200,630).shapes.some(s=>s.motif==='snow'));assert.ok(!quiet.shapes.some(s=>s.motif==='snow'));
  const cut=placeCut({x:.5,y:.5,h:.8,angle:90,flip:true},{x0:0,y0:0,x1:49,y1:99},100,100);
  assert.ok(Math.abs(cut.y-.7)<1e-8);assert.ok(Math.abs(cut.x-.5)<1e-8)
 });
