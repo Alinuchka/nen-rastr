@@ -1,11 +1,30 @@
-// One unprinted, interacting group. Background, outline and the screen live in Rastr.
+// The preview and the request share one Russian description of the layout.
 const themes=new Set('holiday quiet play comic warm calm loud dream night party school talk summer autumn minimal'.split(' '));
-export function printRequest({text,aspect,mood},direction=''){
+export function printStyle(mood,layout){
+ const lines=[];
+ if(layout){
+  const hex=v=>{if(typeof v!=='string'||!/^#[\da-f]{6}$/i.test(v))throw Error('color');return v};
+  const pct=v=>{if(!Number.isFinite(v)||v<-.5||v>2.5)throw Error('geometry');return Math.round(v*100)+'%'};
+  const labels={ellipse:'круг',polygon:'фигура',line:'линия',arch:'арка',signal:'лучи',torn:'бумага',bauble:'шар',wave:'волна',zig:'зигзаг',bolt:'молния',split:'диагональ',ring:'кольцо',heart:'сердце',snow:'снег',grid:'клетка',sparkles:'искры',rain:'дождь',dots:'точки',confetti:'конфетти',drift:'склон',steps:'ступени',orbit:'орбита',flower:'цветок',cloud:'облако',pine:'ель',rays:'лучи',smile:'улыбка',stamp:'марка',burst:'взрыв',leaf:'лист',scribble:'клубок',lune:'луна',rect:'прямоугольник',star:'звезда',paper:'лист бумаги',chat:'реплика',stripe:'полосы',bell:'колокольчик',bow:'бант',beam:'полоса',cross:'крест',arrow:'стрелка',spiral:'спираль',sun:'солнце',ribbon:'лента'};
+  const {bg,items,x,y}=layout;
+  if(!Array.isArray(items)||items.length>6)throw Error('layout');
+  const shapes=items.map(p=>{
+   const name=typeof p.kind==='string'&&Object.hasOwn(labels,p.kind)?labels[p.kind]:'элемент';
+   if(!Number.isFinite(p.angle)||Math.abs(p.angle)>180)throw Error('angle');
+   return name+' '+hex(p.color)+' в точке '+pct(p.x)+' × '+pct(p.y)+', размер '+pct(p.w)+' × '+pct(p.h)+(p.angle?', наклон '+Math.round(p.angle)+'°':'')
+  });
+  const rgb=hex(bg).slice(1).match(/../g).map(s=>parseInt(s,16));
+  const dark=.21*rgb[0]+.72*rgb[1]+.07*rgb[2]<135;
+  lines.push('Схема готовой подложки, её рисовать не нужно. Фон '+bg+(shapes.length?', '+shapes.join(', '):', однотонный')+'. Центр действия в макете — '+pct(x)+' по ширине и '+pct(y)+' по высоте. Оставь небольшие боковые акценты открытыми. '+(dark?'Светлые края силуэта для контраста с тёмным фоном.':'Выразительные тёмные края силуэта на светлом фоне.'))
+ }
+ if(mood==='holiday')lines.push('Новогоднее настроение. Если цвет не задан, один красный акцент на предмете из сюжета.');
+ lines.push('Единая фотореалистичная вырезка на прозрачном фоне. Только герои и предметы из описания. Покажи действие и точку контакта целиком, с запасом по краям. Цельные силуэты без обрубленных частей. Чёрно-белая фотография с естественными полутонами, сохрани указанные цветовые акценты. Без растра, обводки, лишних надписей, декораций и падающих теней.');
+ return lines.join('\n')
+}
+export function printRequest({text,aspect,mood,layout},direction=''){
  if(typeof text!=='string'||!text.trim()||text.length>1600||!themes.has(mood)||!['16:9','4:3','1:1','4:5','9:16'].includes(aspect))throw new TypeError('Invalid photo brief');
- const tone=mood==='holiday'?'New Year. Keep a single vivid red accent in the requested holiday prop or costume. No added festive decorations.':'Keep the requested mood and any explicitly specified accent color. No additional props or decoration.';
- const prompt='Produce one isolated, continuous-tone photographic cutout on genuine transparent alpha for an editorial photomontage. Photograph this exact interaction as ONE shared moment, not separate assets. Scene: '+text.trim()+'\n'+tone+' Use a candid, human, believable instant. Express the story through the exact eyeline, pose, physical contact and relative scale in the brief. Strong clear silhouettes, realistic anatomy. Keep hands, faces and key contact points completely legible, with a little breathing room above them. Frame tightly. Crop torsos at the bottom edge where appropriate. Preserve negative space between profiles. Clean true black and white documentary photography with natural midtones and fine hair, one spot color only where specified. No color in skin. Smooth unprinted photo. Absolutely no dots, grain, paper texture, illustration, white borders, lettering, scenery, background graphics, floor or cast shadows. Isolate the whole action together against transparent space.';
- const directed=direction?prompt.replace('Scene: '+text.trim(),()=>'Scene: '+direction):prompt;
- return {prompt:directed,transparent_background:true,aspect_ratio:aspect,resolution:'2k',count:1}
+ const prompt=(direction||text.trim())+'\n\n'+printStyle(mood,layout);
+ return {prompt,transparent_background:true,aspect_ratio:aspect,resolution:'2k',count:1}
 }
 export function imageRequest({text,count,quality,idea,aspect,direct}){
  if(typeof text!=='string'||!text.trim()||text.length>2500||![1,2,3].includes(count)||!['low','medium'].includes(quality))throw new TypeError('Проверьте описание, качество и число объектов.');

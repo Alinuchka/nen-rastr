@@ -1,4 +1,4 @@
-import {imageRequest,printRequest} from './request.mjs';
+import {imageRequest,printRequest,printStyle} from './request.mjs';
 import {planIdeas} from './ideas.mjs';
 import {coverResult} from './flows.mjs';
 import {directScene} from './director.mjs';
@@ -304,22 +304,31 @@ export class TeamBudget {
   if(issue)return error(issue+' Генерация не запущена.',502);
   if((path==='/api/generate'||preview)&&print){
    if(!preview&&(typeof id!=='string'||!uuid.test(id)||this.one('SELECT id FROM jobs WHERE id=?',id)))return error('Проверьте номер запроса.',409);
-   const keyFor=value=>digest(JSON.stringify([member,text,input.mood,input.aspect,value]));
+   const keyFor=value=>digest(JSON.stringify([member,text,input.mood,input.aspect,printRequest(input,value).prompt]));
    this.rows('DELETE FROM prepared WHERE expires<=?',now);
    if(!preview&&typeof input.prepared==='string'&&input.prepared){
-    if(!this.one('SELECT digest FROM prepared WHERE digest=? AND expires>?',await keyFor(input.prepared),now))
+    if(input.prepared.length>1250||!this.one('SELECT digest FROM prepared WHERE digest=? AND expires>?',await keyFor(input.prepared),now))
      return error('Описание устарело. Обновите промпт перед генерацией. Списания не было.',409);
     artBrief=input.prepared
    }else{
     this.rows('DELETE FROM ideas_usage WHERE started<=?',now-3600000);
     if(this.one('SELECT attempts FROM ideas_usage WHERE member=?',member)?.attempts>=60)return error('Лимит подготовки описаний на час исчерпан. Списания не было.',429);
     this.rows('INSERT INTO ideas_usage VALUES(?,1,?,?) ON CONFLICT(member) DO UPDATE SET attempts=attempts+1,last=excluded.last',member,now,now);
-    try{artBrief=await directScene(this.env.AI,input)}
-    catch{return error('Не удалось подготовить промпт. Генерация не запускалась, кредиты не списаны. Повторите позже.',503)}
+    try{
+     if(preview&&Object.hasOwn(input,'edited')){
+      if(typeof input.edited!=='string'||!input.edited.trim()||input.edited.length>1250||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(input.edited))
+       return error('Проверьте текст промпта. Допустимо до 1 250 знаков.',422);
+      artBrief=input.edited.trim()
+     }else artBrief=await directScene(this.env.AI,input,printStyle(input.mood,input.layout))
+    }
+    catch(e){
+     if(e?.message==='scene mismatch')return error('ИИ упустил важную деталь сюжета. Обновите промпт бесплатно. Кредиты не списаны.',422);
+     return error('Не удалось подготовить промпт. Генерация не запускалась, кредиты не списаны. Повторите позже.',503)
+    }
    }
    if(preview){
     this.rows('INSERT OR REPLACE INTO prepared VALUES(?,?)',await keyFor(artBrief),Date.now()+3600000);
-    return send({artBrief})
+    return send({artBrief,seedPrompt:printRequest(input,artBrief).prompt})
    }
    payload=printRequest(input,artBrief)
   }
@@ -353,7 +362,7 @@ export class TeamBudget {
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
   if(!edit&&!print&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
-  return send({...this.balance(),id,latestId:id,editMode:edit?input.flow:null,artBrief,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!edit&&!print&&count>1?count:0},202);
+  return send({...this.balance(),id,latestId:id,editMode:edit?input.flow:null,artBrief,seedPrompt:print?payload.prompt:undefined,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!edit&&!print&&count>1?count:0},202);
  }
  async layerResult(remote,edit){
   let manifest=JSON.parse(edit.manifest||'null');

@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import worker,{TeamBudget,period} from '../worker.mjs';
 import {readFileSync} from 'node:fs';
 import {Script,runInNewContext} from 'node:vm';
-import {imageRequest,printRequest} from '../request.mjs';
+import {imageRequest,printRequest,printStyle} from '../request.mjs';
 import {parseIdeas} from '../ideas.mjs';
 import {coverResult} from '../flows.mjs';
 import {uploadPNG} from '../editing.mjs';
@@ -13,7 +13,7 @@ import {uploadPNG} from '../editing.mjs';
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
 const makeCode=()=>'nen_'+crypto.randomUUID();
-const expanded='Close profile at eye level. A child reaches across the breakfast table to share one slice of toast with a parent, fingers meeting in the centre.';
+const expanded='Ребёнок тянется через стол и делится тостом с мамой за завтраком. Их пальцы касаются в центре кадра.';
 function setup(t){
  const db=new DatabaseSync(':memory:');
  const storage={sql:{exec:(sql,...args)=>db.prepare(sql).all(...args)}};
@@ -52,8 +52,8 @@ test('Print uses one clean photo and only known themes and formats',()=>{
   const payload=printRequest({text,aspect,mood:'holiday',url:'ignored',count:9});
   assert.equal(payload.count,1);assert.equal(payload.resolution,'2k');
   assert.equal(payload.transparent_background,true);assert.equal(payload.aspect_ratio,aspect);
-  assert.ok(payload.prompt.includes(text));assert.match(payload.prompt,/New Year/);
-  assert.match(payload.prompt,/no dots/i);assert.equal(payload.url,undefined);
+  assert.ok(payload.prompt.includes(text));assert.match(payload.prompt,/Новогоднее/);
+  assert.match(payload.prompt,/без растра/i);assert.equal(payload.url,undefined);
  }
  for(const overrides of [{aspect:'3:4'},{text:' '},{mood:{}},{mood:'__proto__'},{text:'я'.repeat(1601)}])
   assert.throws(()=>printRequest({text,mood:'warm',aspect:'4:5',...overrides}));
@@ -524,8 +524,67 @@ test('A small thin cutout without an opaque core still has a visible outline',()
  assert.ok(a[29*w+45]>.5);
  assert.equal(a[15*w+45],0)
 });
+test('The two 3s act on the diary, a literal object scene never gets the portrait boilerplate',async t=>{
+ const {api,login,a,job,env,stats}=setup(t),key=await login(a);
+ const item={...job(),text:'две большие цифры тройки грызут дневник',flow:'print',aspect:'16:9',mood:'minimal'};
+ const scene='Две большие объёмные цифры «3» грызут школьный дневник с противоположных сторон. Зубы врезаются в обложку, на краях остаются рваные полукруглые выемки.';
+ let tries=0;
+ env.AI.run=async(model,args)=>{
+  ++tries;
+  assert.match(args.messages[0].content,/форму знаков/);
+  return {response:{scene:tries===1?'Мужчина и женщина держат в руках школьный дневник. На обложке лежат две большие тройки.':scene}}
+ };
+ const res=await api('generate',item,key);
+ assert.equal(res.status,202);assert.equal(tries,2);
+ assert.equal(stats.paid,1);
+ assert.ok(stats.payload.prompt.startsWith(scene));
+ assert.doesNotMatch(stats.payload.prompt,/profiles|torso|hands|ше[ия]|портрет|человек|лиц[аоу]|глаз|обрезать/iu)
+});
+test('Reject a lost action before billing, including the vague "as if" failure',async t=>{
+ const {api,login,a,job,env,stats}=setup(t),key=await login(a);
+ const item={...job(),text:'две большие цифры тройки грызут дневник',flow:'print',aspect:'16:9',mood:'minimal'};
+ env.AI.run=async()=>({response:{scene:'Две большие матовые цифры «3» лежат на школьном дневнике, словно грызут обложку зубами.'}});
+ assert.equal((await api('generate',item,key)).status,422);assert.equal(stats.paid,0);
+});
+test('Editable Russian scene goes through unchanged with its actual background, without a new AI call',async t=>{
+ const {api,login,a,job,env,stats}=setup(t),key=await login(a);
+ const layout={bg:'#141414',items:[{kind:'ring',color:'#f72521',x:.21,y:.42,w:.54,h:.88,angle:-8}],x:.59,y:.5};
+ const input={...job(),text:'две тройки грызут дневник',flow:'print',aspect:'16:9',mood:'minimal',layout};
+ let calls=0;
+ env.AI.run=async(model,args)=>{calls++;assert.ok(args.messages[1].content.includes('#141414'));return {response:{scene:'Две крупные тройки грызут края школьного дневника с двух сторон. Зубы врезаются в бумагу.'}}};
+ const first=await (await api('brief',input,key)).json();assert.equal(calls,1);
+ assert.match(first.seedPrompt,/кольцо #f72521/);assert.match(first.seedPrompt,/59%/);
+ const edited='Две цифры «3» грызут дневник.\nОбложка синяя. Крупный план.';
+ for(const val of ['','  ',true,'а'.repeat(1251)])assert.equal((await api('brief',{...input,edited:val},key)).status,422);
+ const checked=await (await api('brief',{...input,edited},key)).json();
+ assert.equal(checked.artBrief,edited);assert.equal(calls,1);assert.equal(stats.paid,0);
+ const accepted={...input,prepared:edited};
+ assert.equal((await api('generate',{...accepted,layout:{...layout,bg:'#fefefe'}},key)).status,409);
+ assert.equal(stats.paid,0);assert.equal((await api('generate',accepted,key)).status,202);
+ assert.equal(stats.payload.prompt,checked.seedPrompt);assert.equal(stats.paid,1);assert.equal(calls,1)
+});
+test('Placement respects alpha, keeps decorations, and never stretches the subject',()=>{
+ const env={col:x=>x,clamp:(v,a,b)=>Math.max(a,Math.min(v,b))};
+ runInNewContext(script.slice(script.indexOf('function printPlan('),script.indexOf('function coverPayload(')),env);
+ const dot=x=>({kind:'ellipse',x,y:.28,w:.25,h:.4,color:'#cc1111',decoration:true});
+ const shapes=[dot(.12),{...dot(.75),hidden:true}];
+ const plan=env.printPlan({styled:true,variant:4,tone:2,bg:'#444444',layers:[{kind:'photo'},...shapes]});
+ assert.equal(plan.shapes.length,2);assert.equal(plan.shapes[0],shapes[0]);assert.equal(plan.tone,2);
+ const left=env.sceneLayout(plan),right=env.sceneLayout({...plan,shapes:[dot(.88)]});
+ assert.equal(left.items.length,1);assert.ok(left.x>.5&&right.x<.5);
+ const width=160,height=90,data=new Uint8ClampedArray(width*height*4);
+ for(let y=4;y<87;y++)for(let x=45;x<110;x++)data[(y*width+x)*4+3]=255;
+ const frame={data,width,height},p=env.placeScene(frame,1200,630,left,12);
+ assert.ok(p.x>env.placeScene(frame,1200,630,right,12).x);
+ for(const [w,h] of [[1200,630],[1080,1920],[1080,1080],[1080,1350]]){
+  const pose=env.placeScene(frame,w,h,left,12),k=pose.h*h/height;
+  assert.ok(pose.y*h+(4-height/2)*k>=11.99&&pose.y*h+(87-height/2)*k<=h-11.99);
+  assert.ok(pose.x*w+(45-width/2)*k>=11.99&&pose.x*w+(110-width/2)*k<=w-11.99)
+ }
+});
 test('Editor compiles and its standalone prompt matches the server',()=>{
  new Script(script);
+ assert.ok(script.includes(printStyle.toString()));
  assert.ok(script.includes(imageRequest.toString()));
  assert.doesNotMatch(script,/Стоимость генерации|Перед запуском покажем цену|askTeam|api\('quote'/);
 });
