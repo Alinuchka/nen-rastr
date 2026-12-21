@@ -582,6 +582,19 @@ test('Placement respects alpha, keeps decorations, and never stretches the subje
   assert.ok(pose.x*w+(45-width/2)*k>=11.99&&pose.x*w+(110-width/2)*k<=w-11.99)
  }
 });
+test('A source touching the left edge does not pin the subject on top of a left-side accent',()=>{
+ const env={col:x=>x,clamp:(v,a,b)=>Math.max(a,Math.min(v,b))};
+ runInNewContext(script.slice(script.indexOf('function printPlan('),script.indexOf('function coverPayload(')),env);
+ const layout=env.sceneLayout({bg:'#ffdddd',shapes:[{kind:'ellipse',color:'#872376',x:.17,y:.29,w:.315,h:.6}]});
+ const width=160,height=90,data=new Uint8ClampedArray(width*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<105;x++)data[(y*width+x)*4+3]=255;
+ const p=env.placeScene({width,height,data},1200,630,layout,12);
+ assert.ok(p.x*1200-p.h*630/height*width/2>350);
+ assert.equal(p.h,1);
+ assert.match(printStyle('minimal',{...layout,field:'#162126'}),/Светлые края/);
+ assert.match(printStyle('minimal',{...layout,bg:'#050505',field:'#fffefe'}),/тёмные края/);
+ assert.throws(()=>printStyle('minimal',{...layout,field:'#111111',bg:'invalid'}))
+});
 test('Editor compiles and its standalone prompt matches the server',()=>{
  new Script(script);
  assert.ok(script.includes(printStyle.toString()));

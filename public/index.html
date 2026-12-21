@@ -217,9 +217,9 @@ function printStyle(mood,layout){
    if(!Number.isFinite(p.angle)||Math.abs(p.angle)>180)throw Error('angle');
    return name+' '+hex(p.color)+' в точке '+pct(p.x)+' × '+pct(p.y)+', размер '+pct(p.w)+' × '+pct(p.h)+(p.angle?', наклон '+Math.round(p.angle)+'°':'')
   });
-  const rgb=hex(bg).slice(1).match(/../g).map(s=>parseInt(s,16));
+  const base=hex(bg),rgb=hex(layout.field||base).slice(1).match(/../g).map(s=>parseInt(s,16));
   const dark=.21*rgb[0]+.72*rgb[1]+.07*rgb[2]<135;
-  lines.push('Схема готовой подложки, её рисовать не нужно. Фон '+bg+(shapes.length?', '+shapes.join(', '):', однотонный')+'. Центр действия в макете — '+pct(x)+' по ширине и '+pct(y)+' по высоте. Оставь небольшие боковые акценты открытыми. '+(dark?'Светлые края силуэта для контраста с тёмным фоном.':'Выразительные тёмные края силуэта на светлом фоне.'))
+  lines.push('Схема готовой подложки, её рисовать не нужно. Фон '+bg+(shapes.length?', '+shapes.join(', '):', однотонный')+'. Центр действия в макете — '+pct(x)+' по ширине и '+pct(y)+' по высоте. Оставь небольшие боковые акценты открытыми. '+(dark?'Светлые края силуэта для контраста с тёмной подложкой.':'Выразительные тёмные края силуэта на светлой подложке.'))
  }
  if(mood==='holiday')lines.push('Новогоднее настроение. Если цвет не задан, один красный акцент на предмете из сюжета.');
  lines.push('Единая фотореалистичная вырезка на прозрачном фоне. Только герои и предметы из описания. Покажи действие и точку контакта целиком, с запасом по краям. Цельные силуэты без обрубленных частей. Чёрно-белая фотография с естественными полутонами, сохрани указанные цветовые акценты. Без растра, обводки, лишних надписей, декораций и падающих теней.');
@@ -838,20 +838,39 @@ function placeScene(frame,w,h,layout,outline){
   if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;if(y>b)b=y
  }
  if(r<l||b<t)throw Error('В кадре не видно объектов.');
- // Fit the visible alpha bounds with a single scale. A cut at the source
- // edge can sit on the frame, never floating in the middle of the canvas.
+ // Use visible bounds, not the midpoint of the transparent PNG. A touched
+ // side in the old source is not an instruction to cover a side accent.
  const pad=outline+Math.min(w,h)*.03,sw=r+1-l,sh=b+1-t;
- const left=l<2?0:pad,right=r>=iw-2?0:pad,top=t<2?0:pad,bottom=b>=ih-2?0:pad;
+ const left=Math.max(l<2?0:pad,(layout.x-.5)*1.6*w),right=Math.max(r>=iw-2?0:pad,(.5-layout.x)*1.6*w);
+ const top=t<2?0:pad,bottom=b>=ih-2?0:pad;
  const k=Math.min((w-left-right)/sw,(h-top-bottom)/sh,1.85*h/ih,2.25*w/iw,3350/Math.hypot(iw,ih));
  const px=clamp(layout.x*w-sw*k/2,left,w-right-sw*k);
  const py=clamp(layout.y*h-sh*k/2,top,h-bottom-sh*k);
- const x=left===0&&right!==0?0:right===0&&left!==0?w-sw*k:px;
+ const x=px;
  const y=bottom===0?h-sh*k:top===0?0:py;
  return {x:(x+(iw/2-l)*k)/w,y:(y+(ih/2-t)*k)/h,h:ih*k/h}
 }
+// Sample only the editable graphics under the action, never any photos.
+function backdropColor(plan,layout,w,h){
+ const W=120,H=Math.round(W*h/w),g=newCanvas(W,H).getContext('2d',{willReadFrequently:true});
+ g.fillStyle=plan.bg;g.fillRect(0,0,W,H);
+ for(const l of plan.shapes){
+  if(l.hidden||l.kind==='photo')continue;
+  const sw=l.w*W,sh=l.h*H;
+  g.save();g.translate(l.x*W,l.y*H);g.rotate(rad(l.angle||0));g.scale(l.flip?-1:1,1);
+  g.translate(-sw/2,-sh/2);shape(g,l,sw,sh);g.restore()
+ }
+ const sw=Math.round(W*.3),sh=Math.round(H*.35);
+ const pixels=g.getImageData(layout.x*W-sw/2,layout.y*H-sh/2,sw,sh).data;
+ const rgb=[0,0,0];
+ for(let i=0;i<pixels.length;i+=4)for(let k=0;k<3;k++)rgb[k]+=pixels[i+k];
+ return '#'+rgb.map(v=>Math.round(v/(sw*sh)).toString(16).padStart(2,'0')).join('')
+}
 function coverPayload(text){
  const mood=validTheme(doc.mood)==='auto'?sceneTheme(text):doc.mood;
- return {flow:'print',text,mood,aspect:doc.w===1080&&doc.h===1350?'4:5':sceneAspect(),layout:sceneLayout(printPlan(doc,text,mood))}
+ const plan=printPlan(doc,text,mood),layout=sceneLayout(plan);
+ layout.field=backdropColor(plan,layout,doc.w,doc.h);
+ return {flow:'print',text,mood,aspect:doc.w===1080&&doc.h===1350?'4:5':sceneAspect(),layout}
 }
 const ideaKey=()=>JSON.stringify([$('topic').value.trim(),+$('count').value,!!$('ownScene').checked]);
 let choices=[],choiceIndex=0,choiceKey='',thinking=null;
