@@ -31,7 +31,9 @@ async function uploadProblem(res,stage){
  const payload=await res.json().catch(()=>({}));
  const code=String(payload?.code||'');
  const fields=Object.keys(payload?.details?.errors||{}).filter(k=>['mime_type','count','size','folder_reference','visible','uploads','file_name'].includes(k));
- const reason={project_archived:'Проект в архиве.',personal_project_disabled:'Личный проект отключён.',invalid_folder_reference:'Неизвестная папка.',insufficient_scope:'Ключ не имеет права на загрузку.',subscription_required:'Тариф не поддерживает загрузку.',rate_limited:'Лимит запросов исчерпан.'}[code]||'';
+ const msg=String(payload?.message||'').toLowerCase();
+ const reason={project_archived:'Проект в архиве.',personal_project_disabled:'Личный проект отключён.',invalid_folder_reference:'Неизвестная папка.',insufficient_scope:'Ключ не имеет права на загрузку.',subscription_required:'Тариф не поддерживает загрузку.',rate_limited:'Лимит запросов исчерпан.'}[code]||
+  (/organi[sz]ation|business|enterprise/.test(msg)?'Нужен доступ организации.':/folder|project/.test(msg)?'Недоступна папка.':/scope|permission/.test(msg)?'Недостаточно прав для загрузки.':/plan|subscription/.test(msg)?'Ограничение тарифа.':'');
  const detail=/^[a-z][a-z_]{1,48}$/.test(code)?' · '+code:'';
  return Error(('Magnific '+stage+' ('+res.status+detail+'). '+reason+' '+fields.join(', ')).trim())
 }
@@ -59,8 +61,12 @@ export async function uploadPNG(api,blob,reference){
   // have the organization permission for specifying a project explicitly.
   const account=await api('/account');
   if(account.ok&&(await account.json()).data?.credits?.scope==='personal'){
-   folder_reference=undefined;
-   request=await requestTarget(undefined)
+   const personal=await requestTarget(undefined);
+   if(personal.status===422){
+    const required=await personal.clone().json().catch(()=>({}));
+    if(required?.details?.errors?.folder_reference)throw await uploadProblem(request,'отклонил личную папку')
+   }
+   folder_reference=undefined;request=personal
   }
  }
  if(!request.ok)throw await uploadProblem(request,'не выдал адрес загрузки');
