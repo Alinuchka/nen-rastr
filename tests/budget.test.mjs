@@ -8,6 +8,7 @@ import {Script,runInNewContext} from 'node:vm';
 import {imageRequest,printRequest} from '../request.mjs';
 import {parseIdeas} from '../ideas.mjs';
 import {coverResult} from '../flows.mjs';
+import {uploadPNG} from '../editing.mjs';
 
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
@@ -208,6 +209,24 @@ function mockEdit(t){
  };
  return {...app,stage,info:()=>({paid,puts,price,payload}),price:n=>price=n,fail:()=>fail=true}
 }
+test('Individual accounts can upload without organization-only folder targeting, shared pools never switch projects',async t=>{
+ const saved=globalThis.fetch;
+ globalThis.fetch=async()=>new Response('');
+ t.after(()=>{globalThis.fetch=saved});
+ let scope='personal',count=0;
+ const api=async(path,payload)=>{
+  if(path==='/account')return Response.json({data:{credits:{scope}}});
+  if(payload.folder_reference)return Response.json({code:'forbidden'},{status:403});
+  count++;
+  if(path==='/uploads')return Response.json({data:{uploads:[{mime_type:'image/png',upload_url:'https://storage.googleapis.com/test',path:'x'}]}});
+  assert.equal(payload.visible,false);
+  return Response.json({data:{results:[{path:'x',creation_id:'private_image'}]}})
+ };
+ assert.equal(await uploadPNG(api,new Blob(),'project'),'private_image');
+ scope='shared_pool';
+ await assert.rejects(uploadPNG(api,new Blob(),'project'),/403/);
+ assert.equal(count,2)
+});
 test('Explicit upload destination is respected and unrelated private projects are never used',async t=>{
  const {a,login,stage,env,info}=mockEdit(t),key=await login(a);
  env.MAGNIFIC_FOLDER='chosen-rastr';

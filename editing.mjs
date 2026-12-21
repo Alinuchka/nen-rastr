@@ -27,6 +27,14 @@ export async function readPNG(req){
  if(w<8||h<8||w>4096||h>4096||w*h>8500000)return null;
  return {blob,w,h}
 }
+async function uploadProblem(res,stage){
+ const payload=await res.json().catch(()=>({}));
+ const code=String(payload?.code||'');
+ const fields=Object.keys(payload?.details?.errors||{}).filter(k=>['mime_type','count','size','folder_reference','visible','uploads','file_name'].includes(k));
+ const reason={project_archived:'Проект в архиве.',personal_project_disabled:'Личный проект отключён.',invalid_folder_reference:'Неизвестная папка.',insufficient_scope:'Ключ не имеет права на загрузку.',subscription_required:'Тариф не поддерживает загрузку.',rate_limited:'Лимит запросов исчерпан.'}[code]||'';
+ const detail=/^[a-z][a-z_]{1,48}$/.test(code)?' · '+code:'';
+ return Error(('Magnific '+stage+' ('+res.status+detail+'). '+reason+' '+fields.join(', ')).trim())
+}
 export async function uploadPNG(api,blob,reference){
  // "personal" is a display alias, not an upload destination. Resolve references
  // with the active key. Never guess a shared workspace or a random first item.
@@ -46,7 +54,16 @@ export async function uploadPNG(api,blob,reference){
   folder_reference=matches[0].reference;
   request=await requestTarget(folder_reference)
  }
- if(!request.ok)throw Error('Magnific не выдал адрес загрузки ('+request.status+'). Проверьте проект и доступ к Uploads.');
+ if(request.status===403&&reference){
+  // Individual plans can upload to their own default destination but do not
+  // have the organization permission for specifying a project explicitly.
+  const account=await api('/account');
+  if(account.ok&&(await account.json()).data?.credits?.scope==='personal'){
+   folder_reference=undefined;
+   request=await requestTarget(undefined)
+  }
+ }
+ if(!request.ok)throw await uploadProblem(request,'не выдал адрес загрузки');
  const target=(await request.json()).data?.uploads?.[0];
  if(!target?.upload_url||!target.path||target.mime_type!=='image/png')throw Error('Magnific не принял формат PNG.');
  const u=new URL(target.upload_url);
@@ -54,7 +71,7 @@ export async function uploadPNG(api,blob,reference){
  const put=await fetch(u,{method:'PUT',body:blob,headers:{'Content-Type':'image/png'},redirect:'manual',signal:AbortSignal.timeout(45000)});
  if(!put.ok)throw Error('Не удалось передать PNG в Magnific ('+put.status+').');
  const complete=await api('/uploads/finalize',{folder_reference,visible:false,uploads:[{path:target.path,file_name:'Rastr.png'}]});
- if(!complete.ok)throw Error('Magnific не завершил загрузку ('+complete.status+').');
+ if(!complete.ok)throw await uploadProblem(complete,'не завершил загрузку');
  const result=(await complete.json()).data?.results?.find(r=>r.path===target.path);
  if(!validId(result?.creation_id)||result.status==='failed')throw Error('Magnific не обработал PNG.');
  return result.creation_id
