@@ -595,6 +595,34 @@ function engine(){
 function patchPixels(p,w,left,top,width,height,r,g,b){
  for(let y=top;y<top+height;y++)for(let x=left;x<left+width;x++)p.set([r,g,b,255],4*(y*w+x));
 }
+test('A standalone cutout uses its own silhouette but a multi-subject scene and an opaque rotated picture still need selection',()=>{
+ const env=engine(),px=new Uint8ClampedArray(80*80*4);
+ env.newCanvas=()=>({getContext:()=>({drawImage(){},getImageData(){return {data:px}}})});
+ const l={name:'Будильник',angle:-14},scene={parts:[{l,im:{}}],single:true};
+ patchPixels(px,80,10,5,60,70,130,130,130);
+ assert.equal(env.singleCutout(scene),true);
+ assert.equal(env.singleCutout({...scene,single:false}),false);
+ l.name='Фотосцена';assert.equal(env.singleCutout(scene),false);
+ l.name='Фотография';patchPixels(px,80,0,0,80,80,255,255,255);
+ assert.equal(env.singleCutout(scene),false)
+});
+test('Single-click segmentation prefers the object over a tiny detail and offers a distinct alternative',async()=>{
+ const worker=readFileSync(new URL('../public/object-mask.js',import.meta.url),'utf8');
+ const n=10000,ms=new Uint8Array(3*n);let output;
+ for(let mask=0;mask<3;mask++){
+  const radius=mask===0?2:24;
+  for(let y=50-radius;y<=50+radius;y++)for(let x=50-radius;x<=50+radius;x++)ms[n*mask+y*100+x]=1;
+ }
+ const processor=async()=>({reshaped_input_sizes:[[100,100]]});
+ processor.post_process_masks=async()=>[{data:ms}];
+ const mock={lib:{RawImage:class{},Tensor:class{}},processor,model:async()=>({iou_scores:{data:[.97,.83,.8]}})};
+ const env={self:{postMessage:r=>output=r},mock};
+ runInNewContext(worker+'\nready=Promise.resolve(mock)',env);
+ await env.self.onmessage({data:{w:100,h:100,point:[50,50],click:true,inside:new Uint8Array(n).fill(1)}});
+ assert.equal(output.choices.length,2);
+ assert.equal(output.data[3030],255);assert.equal(output.choices[1][3030],0);
+ assert.equal(output.choices[1][5050],255)
+});
 test('Two silhouettes above each other keep their scale, offsets and overlapping X ranges',()=>{
  const {segmentScene,sceneFrame}=engine(),p=new Uint8ClampedArray(100*100*4);
  patchPixels(p,100,10,5,80,40,120,120,120);patchPixels(p,100,20,60,40,20,240,40,40);

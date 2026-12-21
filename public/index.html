@@ -650,7 +650,7 @@ function reframe(d,w,h){
 $('format').onchange=e=>{
  const [w,h]=e.target.value.split('x').map(Number);
  if(w===doc.w&&h===doc.h)return;
- remember();reframe(doc,w,h);zoom=1;refresh();
+ remember();clearBrief();reframe(doc,w,h);zoom=1;refresh();
  if(doc.layers.length===1&&doc.layers[0].cover){
   const {w:pw,h:ph}=dims(doc.layers[0]);
   if(pw<w-1||ph<h-1)notice('Обложка вписана без растяжения. Для новой композиции выберите «Создать».')
@@ -712,6 +712,7 @@ document.addEventListener('keydown',e=>{
 
 const fail=message=>Error(message);
 let proof=null;
+function clearBrief(){doc.artBrief='';$('briefResult').hidden=true;proof=null}
 $('previewBrief').onclick=async()=>{
  const b=$('previewBrief'),text=$('topic').value.trim(),project=doc;
  if(job||b.disabled)return;
@@ -1749,7 +1750,7 @@ function stylePicker(){
  if(!mood.options.length){
   for(const [key,name] of Object.entries({auto:'По сюжету',...themeNames}))mood.add(new Option(name,key));
   mood.onchange=()=>{
-   if(doc.layers.some(l=>l.cover&&!l.hidden)){remember();doc.mood=validTheme(mood.value);scheduleDraft();return}
+   if(doc.layers.some(l=>l.cover&&!l.hidden)){remember();clearBrief();doc.mood=validTheme(mood.value);scheduleDraft();return}
    restyle(0,mood.value,-1)
   }
  }
@@ -1784,7 +1785,8 @@ function restyle(variant=((doc.variant||0)+1)%schemeCount,choice=doc.mood,tone=d
  const kept=doc.layers.filter(l=>!l.decoration),plan=lookPlan(variant,choice,tone);
  if(kept.length+plan.shapes.length>24){stylePicker();return notice('Освободите место для новых слоёв оформления.')}
  const selected=active();
- remember();doc.variant=variant;doc.bg=plan.bg;doc.mood=choice;doc.styled=true;doc.tone=tone??-1;
+ remember();if(choice!==validTheme(doc.mood))clearBrief();
+ doc.variant=variant;doc.bg=plan.bg;doc.mood=choice;doc.styled=true;doc.tone=tone??-1;
  doc.layers=[...plan.shapes.map(s=>layer(s)),...kept];idx=doc.layers.indexOf(selected);
  refresh()
 }
@@ -1887,7 +1889,7 @@ function neuralMask(input,signal){
  return new Promise((ok,no)=>{
   if(signal.aborted||location.protocol==='file:'||!globalThis.Worker)return no(Error('offline'));
   clearTimeout(maskIdle);
-  const worker=maskWorker??=new Worker('./object-mask.js',{type:'module'});
+  const worker=maskWorker??=new Worker('./object-mask.js?choices=1',{type:'module'});
   const fail=()=>{stopMask();finish(null)};
   const timeout=setTimeout(fail,40000);
   function finish(data){
@@ -1898,7 +1900,7 @@ function neuralMask(input,signal){
   }
   signal.addEventListener('abort',fail,{once:true});
   worker.onerror=fail;
-  worker.onmessage=e=>e.data?.data?finish(e.data.data):fail();
+  worker.onmessage=e=>e.data?.data?finish(e.data.choices||[e.data.data]):fail();
   worker.postMessage(input)
  })
 }
@@ -1996,14 +1998,29 @@ async function findObject(scene,points,signal,click=null){
   if(alpha>.5&&dist<nearest){point=[u,v];nearest=dist}
  }
  if(!point)throw Error('Внутри контура нет фотографии.');
- let data,local=false;
- try{data=await neuralMask({rgb,w,h,box,point,inside,click:!!click},signal)}
- catch{signal.throwIfAborted();data=edgeMask(p,w,h,inside,point);local=true}
- const found=keepSelectedParts(data,p,w,h,inside);
- for(let j=0;j<n;j++)p[4*j+3]=data[j]?255:0;
- if(found<12)throw Error('Предмет не найден. Попробуйте обвести его чуть ближе.');
- g.putImageData(rgba,0,0);
- return {mask:g.canvas,x,y,W,H,points:[],local}
+ let results,local=false;
+ try{results=await neuralMask({rgb,w,h,box,point,inside,click:!!click},signal)}
+ catch{signal.throwIfAborted();results=[edgeMask(p,w,h,inside,point)];local=true}
+ const choices=results.filter(data=>keepSelectedParts(data,p,w,h,inside)>=12).map(data=>{
+  for(let j=0;j<n;j++)p[4*j+3]=data[j]?255:0;
+  const mask=newCanvas(w,h);mask.getContext('2d').putImageData(rgba,0,0);
+  return mask
+ });
+ if(!choices.length)throw Error('Предмет не найден. Попробуйте обвести его чуть ближе.');
+ return {mask:choices[0],choices,choice:0,x,y,W,H,points:[],local}
+}
+function singleCutout(scene){
+ if(!scene.single||scene.parts.length!==1)return false;
+ const {l,im}=scene.parts[0];
+ if(l.cover||l.name==='Фотосцена')return false;
+ // Inspect source alpha before rotation, otherwise a tilted opaque photograph
+ // would look like a cutout because of the empty corners of its bounding box.
+ const g=newCanvas(80,80).getContext('2d');
+ g.drawImage(im,0,0,80,80);
+ const px=g.getImageData(0,0,80,80).data;
+ let clear=0;
+ for(let i=3;i<px.length;i+=4)if(px[i]<40)clear++;
+ return clear>640&&clear<6370
 }
 function drawContours(g,strokes,open=[]){
  g.clearRect(0,0,g.canvas.width,g.canvas.height);
@@ -2036,6 +2053,12 @@ function separateLayer(old,replacing=false,clicked=null){
  const back=toolBtn('Назад',()=>{if(points.length)points.pop();else if(strokes.length)redo.push(strokes.pop());paintMask()});
  const forward=toolBtn('Вернуть',()=>{if(redo.length)strokes.push(redo.pop());paintMask()});
  const clear=toolBtn('Сбросить',()=>{points=[];strokes=[];redo=[];paintMask()});
+ const cycle=toolBtn('Другой контур',()=>{
+  const latest=strokes.at(-1);
+  if(!latest?.choices||locked||dragging)return;
+  latest.choice=(latest.choice+1)%latest.choices.length;
+  latest.mask=latest.choices[latest.choice];redo=[];paintMask()
+ });
  const ok=btn('Отделить объект',null,'blue',async()=>{
   if(locked||dragging)return;finish();
   if(!strokes.length)return;
@@ -2070,7 +2093,7 @@ function separateLayer(old,replacing=false,clicked=null){
  if(replacing){ok.className='outline';ok.textContent='Отделить бесплатно'}
  const zoomLabel=toolBtn('100%',()=>magnify(1));
  bar.append(scope,smart,free,poly,pan,el('div','gap'),add,sub);
- foot.append(back,forward,clear,el('div','gap'),toolBtn('−',()=>magnify(zoom/1.5)),zoomLabel,toolBtn('+',()=>magnify(zoom*1.5)),ok);
+ foot.append(back,forward,clear,cycle,el('div','gap'),toolBtn('−',()=>magnify(zoom/1.5)),zoomLabel,toolBtn('+',()=>magnify(zoom*1.5)),ok);
  vp.append(draw);panel.append(bar,vp,tip,foot,entry);
  function finish(){
   if(points.length>=3){strokes.push({points,subtract});redo=[]}
@@ -2103,6 +2126,9 @@ function separateLayer(old,replacing=false,clicked=null){
   }
   draw.style.cursor=tool==='pan'?'grab':'crosshair';
   back.disabled=clear.disabled=!(points.length||strokes.length);forward.disabled=!redo.length||points.length>0;
+  const latest=strokes.at(-1);
+  cycle.hidden=!!points.length||!(latest?.choices?.length>1);
+  if(!cycle.hidden)cycle.textContent='Другой контур · '+(latest.choice+1)+'/'+latest.choices.length;
   ok.disabled=!(strokes.some(s=>!s.subtract)||(points.length>=3&&!subtract));
   entry.hidden=!scene.single||(!replacing&&ok.disabled);
   apply.disabled=ok.disabled;
@@ -2110,6 +2136,7 @@ function separateLayer(old,replacing=false,clicked=null){
    (tool==='poly'?'Ставьте точки по краю. Двойной щелчок или Enter замкнёт контур.':'Обведите предмет мышью или пальцем. Каждый новый контур добавляет область.')+
    ' Для уточнения выберите «Вычесть». Колёсико меняет масштаб.';
   if(tool==='smart'&&!strokes.length)tip.textContent='Кликните по объекту или обведите его. Маску можно уточнить вручную. Выделение здесь бесплатно.';
+  if(tool==='smart'&&latest?.silhouette)tip.textContent='Выделен весь силуэт. Чтобы заменить только деталь, нажмите «Сбросить» и кликните по ней или обведите её.';
   const pixel=scene.w/Math.max(1,draw.getBoundingClientRect().width);
   g.clearRect(0,0,scene.w,scene.h);g.drawImage(scene.image,0,0);
   drawContours(mg,strokes,[{points,subtract}]);
@@ -2187,7 +2214,10 @@ function separateLayer(old,replacing=false,clicked=null){
  $('modal').addEventListener('keydown',keys);
  $('modal').addEventListener('close',()=>{lifetime.abort();$('modal').removeEventListener('keydown',keys);if(draw.isConnected)panel.replaceChildren()},{once:true});
  init();
- if(clicked)pickPoint([(clicked[0]-scene.x0)*scene.scale,(clicked[1]-scene.y0)*scene.scale])
+ if(replacing&&singleCutout(scene)){
+  strokes.push({mask:scene.image,silhouette:true,x:0,y:0,W:scene.w,H:scene.h,points:[],subtract:false});
+  paintMask();phrase.focus()
+ }else if(clicked)pickPoint([(clicked[0]-scene.x0)*scene.scale,(clicked[1]-scene.y0)*scene.scale])
 }
 function planSheet(parts,text,idea){
  const n=parts.length,w=doc.w,h=doc.h,portrait=h>w;

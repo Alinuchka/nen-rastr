@@ -29,19 +29,31 @@ self.onmessage=async e=>{
   const results=await model({...inputs,input_points,input_labels});
   const processed=await processor.post_process_masks(results.pred_masks,inputs.original_sizes,inputs.reshaped_input_sizes);
   const masks=processed[0].data,scores=results.iou_scores.data,n=w*h;
-  let best=-Infinity,chosen=-1;
+  const candidates=[];
   const area=inside.reduce((sum,v)=>sum+v,0);
   for(let m=0;m<scores.length;m++){
    let hit=0,total=0;
    for(let j=0;j<n;j++)if(masks[m*n+j]){total++;hit+=inside[j]}
    if(click&&(!masks[m*n+point[1]*w+point[0]]||total>n*.94))continue;
    if(hit<(click?12:Math.max(12,area*.035))||hit<total*.56)continue;
-   const score=click?scores[m]-.22*total/n:scores[m]+.55*hit/(total+area-hit)-.7*(1-hit/total);
-   if(score>best){best=score;chosen=m}
+   // A click can fall on a button, pupil or clock hand. Prefer its parent
+   // object but keep smaller, materially different masks for the user.
+   const score=click?scores[m]-.14*total/n-.37*Math.max(0,1-total/(n*.025)):scores[m]+.55*hit/(total+area-hit)-.7*(1-hit/total);
+   candidates.push({m,score,total})
   }
-  if(chosen<0)throw Error('Empty mask');
-  const data=new Uint8Array(n);
-  for(let j=0;j<n;j++)data[j]=masks[n*chosen+j]?255:0;
-  self.postMessage({data},[data.buffer])
+  const choices=[];
+  for(const {m,total} of candidates.sort((a,b)=>b.score-a.score)){
+   const data=new Uint8Array(n);
+   for(let j=0;j<n;j++)data[j]=masks[n*m+j]?255:0;
+   if(choices.some(other=>{
+    let delta=0;
+    for(let j=0;j<n;j++)if(data[j]!==other[j])delta++;
+    return delta<total*.08
+   }))continue;
+   choices.push(data);
+   if(!click||choices.length===3)break
+  }
+  if(!choices.length)throw Error('Empty mask');
+  self.postMessage({data:choices[0],choices},choices.map(mask=>mask.buffer))
  }catch{self.postMessage({unavailable:true})}
 }
