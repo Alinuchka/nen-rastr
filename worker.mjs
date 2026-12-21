@@ -250,15 +250,7 @@ export class TeamBudget {
    this.rows('INSERT INTO edit_files VALUES(?,?,NULL,?,?,?)',handle,member,png.w,png.h,now);
    let remote;
    try{
-    let folder=this.env.MAGNIFIC_FOLDER;
-    if(!folder){
-     const last=this.one('SELECT remote FROM jobs WHERE member=? AND remote IS NOT NULL AND id IN (SELECT id FROM prints) ORDER BY created DESC LIMIT 1',member);
-     if(last){
-      const owner=await this.api('/creations/'+last.remote);
-      if(owner.ok)folder=(await owner.json()).data?.folder_reference
-     }
-    }
-    remote=await uploadPNG(this.api.bind(this),png.blob,folder||'personal')
+    remote=await uploadPNG(this.api.bind(this),png.blob,this.env.MAGNIFIC_FOLDER)
    }
    catch(e){return error((/^(Magnific |Адрес загрузки|Не удалось передать)/.test(e.message)?e.message:'Сбой при загрузке в Magnific.')+' Списания не было.',502)}
    this.rows('UPDATE edit_files SET remote=? WHERE token=?',remote,handle);

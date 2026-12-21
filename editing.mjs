@@ -27,8 +27,25 @@ export async function readPNG(req){
  if(w<8||h<8||w>4096||h>4096||w*h>8500000)return null;
  return {blob,w,h}
 }
-export async function uploadPNG(api,blob,folder_reference='personal'){
- const request=await api('/uploads',{folder_reference,mime_type:'image/png',count:1});
+export async function uploadPNG(api,blob,reference){
+ // "personal" is a display alias, not an upload destination. Resolve references
+ // with the active key. Never guess a shared workspace or a random first item.
+ const requestTarget=folder_reference=>api('/uploads',{folder_reference,mime_type:'image/png',count:1});
+ let folder_reference=reference,request;
+ if(validId(reference)&&reference!=='personal')request=await requestTarget(reference);
+ if(!request){
+  const listing=await api('/projects?visibility=private');
+  if(!listing.ok)throw Error('Magnific не вернул личные проекты ('+listing.status+').');
+  const list=(await listing.json()).data;
+  const roots=(Array.isArray(list)?list:[]).filter(p=>validId(p?.reference)&&!p.parent_reference);
+  const byType=roots.filter(p=>p.type==='project_default');
+  const byName=roots.filter(p=>/^(personal|личный|личное)$/i.test(p.name));
+  const byRastr=roots.filter(p=>/^(nen|нэн)[ -]?(rastr|растр)$/i.test(p.name));
+  const matches=[byRastr,byType,byName].find(group=>group.length===1);
+  if(!matches)throw Error('Magnific не указал личный проект. Укажите MAGNIFIC_FOLDER в настройках Растра.');
+  folder_reference=matches[0].reference;
+  request=await requestTarget(folder_reference)
+ }
  if(!request.ok)throw Error('Magnific не выдал адрес загрузки ('+request.status+'). Проверьте проект и доступ к Uploads.');
  const target=(await request.json()).data?.uploads?.[0];
  if(!target?.upload_url||!target.path||target.mime_type!=='image/png')throw Error('Magnific не принял формат PNG.');

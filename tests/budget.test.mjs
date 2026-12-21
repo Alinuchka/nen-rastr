@@ -183,10 +183,13 @@ function mockEdit(t){
    assert.equal(options.method,'PUT');assert.equal(options.headers['x-magnific-api-key'],undefined);
    assert.equal(options.headers['Content-Type'],'image/png');puts++;return new Response('')
   }
+  if(url.endsWith('/projects?visibility=private'))return Response.json({data:[{reference:'wrong',name:'Unrelated'},{type:'project_default',reference:'actual-id',name:'Personal'}]});
   if(url.endsWith('/uploads')){
+   assert.equal(input.folder_reference,env.MAGNIFIC_FOLDER||'actual-id');
    num++;return Response.json({data:{uploads:[{path:'assets/'+num,upload_url:'https://storage.googleapis.com/assets/'+num,mime_type:'image/png'}]}})
   }
   if(url.endsWith('/uploads/finalize')){
+   assert.equal(input.folder_reference,env.MAGNIFIC_FOLDER||'actual-id');
    assert.equal(input.visible,false);
    return Response.json({data:{results:[{path:input.uploads[0].path,creation_id:'file_'+num,status:'completed'}]}})
   }
@@ -205,6 +208,16 @@ function mockEdit(t){
  };
  return {...app,stage,info:()=>({paid,puts,price,payload}),price:n=>price=n,fail:()=>fail=true}
 }
+test('Explicit upload destination is respected and unrelated private projects are never used',async t=>{
+ const {a,login,stage,env,info}=mockEdit(t),key=await login(a);
+ env.MAGNIFIC_FOLDER='chosen-rastr';
+ assert.equal((await stage(key)).status,201);
+ delete env.MAGNIFIC_FOLDER;
+ const ordinary=globalThis.fetch;
+ globalThis.fetch=(url,options)=>String(url).endsWith('/projects?visibility=private')?Response.json({data:[{name:'Elsewhere',reference:'other'}]}):ordinary(url,options);
+ assert.equal((await stage(key)).status,502);
+ assert.equal(info().puts,1);assert.equal(info().paid,0)
+});
 test('Only the author can edit with staged PNGs, a mask must match, duplicate retries are free',async t=>{
  const {api,a,b,login,job,state,stage,info,price}=mockEdit(t),key=await login(a),other=await login(b);
  assert.equal((await stage('')).status,401);
