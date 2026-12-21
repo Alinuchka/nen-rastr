@@ -12,10 +12,12 @@ import {coverResult} from '../flows.mjs';
 const origin='https://test.invalid';
 const draft={text:'Семейный завтрак',count:3,quality:'low'};
 const makeCode=()=>'nen_'+crypto.randomUUID();
+const expanded='Close profile at eye level. A child reaches across the breakfast table to share one slice of toast with a parent, fingers meeting in the centre.';
 function setup(t){
  const db=new DatabaseSync(':memory:');
  const storage={sql:{exec:(sql,...args)=>db.prepare(sql).all(...args)}};
  const a=makeCode(),b=makeCode(),env={TEAM_CODES:a+','+b,MAGNIFIC_API_KEY:crypto.randomUUID()};
+ env.AI={run:async()=>({response:JSON.stringify({scene:expanded})})};
  const state=new TeamBudget({storage},env);
  env.BUDGET={get:()=>state,idFromName:n=>n};
  const api=async(action,body={},cookie='',site=origin)=>worker.fetch(new Request(origin+'/api/'+action,{method:'POST',headers:{Origin:site,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
@@ -62,7 +64,8 @@ test('Print checks price, submits once and remembers the private result and mood
  assert.equal((await (await api('quote',item,key)).json()).price,40);
  assert.equal(stats.paid,0);
  assert.equal((await api('generate',item,key)).status,202);
- assert.deepEqual(stats.payload,printRequest(item));
+ assert.deepEqual(stats.payload,printRequest(item,expanded));
+ assert.ok(stats.payload.prompt.includes(expanded));
  assert.equal((await api('generate',item,key)).status,409);
  assert.equal((await api('result',item,other)).status,404);
  assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
@@ -135,6 +138,119 @@ test('Removing residual white matte keeps tiny highlights and opaque images',()=
  assert.equal(data[3],0);assert.equal(data[4003],255);
 });
 
+test('A preview is free and the paid request reuses exactly the reviewed direction for that member and brief',async t=>{
+ const {api,a,b,login,job,env,stats}=setup(t),key=await login(a),other=await login(b);
+ const item={...job(),flow:'print',aspect:'16:9',mood:'warm'};
+ const prepared=(await (await api('brief',item,key)).json()).artBrief;
+ assert.equal(prepared,expanded);assert.equal(stats.paid,0);
+ env.AI.run=async()=>{throw Error('must not rewrite')};
+ for(const [member,update] of [[other,{}],[key,{text:'Другая сцена'}],[key,{aspect:'1:1'}],[key,{mood:'quiet'}],[key,{prepared:'raw'}]])
+  assert.equal((await api('generate',{...item,prepared,...update},member)).status,409);
+ assert.equal((await api('generate',{...item,prepared},key)).status,202);
+ assert.equal(stats.paid,1);
+ assert.ok(stats.payload.prompt.includes(prepared));assert.ok(!stats.payload.prompt.includes(item.text))
+});
+test('Missing prompt director stops before a paid image, quota errors are not retried',async t=>{
+ const {api,login,a,env,stats,job,state}=setup(t),key=await login(a);
+ let calls=0;
+ env.AI={run:async(model,args)=>{
+  calls++;assert.match(model,/gemma-4/);assert.ok(args.messages[1].content.includes('варежка'));
+  throw Object.assign(Error('quota'),{status:429})
+ }};
+ const item={...job(),text:'Красная варежка',aspect:'4:5',flow:'print',mood:'holiday'};
+ assert.equal((await api('generate',item,key)).status,503);
+ assert.equal(calls,1);assert.equal(stats.paid,0);assert.equal(state.balance().remaining,5000);
+ env.AI.run=async()=>++calls===2?{response:'{'}:{response:{scene:expanded}};
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal(stats.paid,1);assert.equal(calls,3);
+ assert.equal((await api('generate',item,key)).status,409);
+ assert.equal(calls,3);
+});
+function mockEdit(t){
+ const app=setup(t),{env}=app;
+ let num=0,paid=0,puts=0,price=80,fail=false;
+ const stage=(cookie,size=16)=>{
+  const raw=new Uint8Array(55);
+  raw.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);raw[19]=size;raw[23]=16;
+  return worker.fetch(new Request(origin+'/api/stage',{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'image/png'},body:raw}),env);
+ };
+ const regular=globalThis.fetch;
+ let payload;
+ globalThis.fetch=async (url,options)=>{
+  url=String(url);
+  const input=typeof options.body==='string'?JSON.parse(options.body):null;
+  if(url.startsWith('https://storage.googleapis.com/')){
+   assert.equal(options.method,'PUT');assert.equal(options.headers['x-magnific-api-key'],undefined);
+   assert.equal(options.headers['Content-Type'],'image/png');puts++;return new Response('')
+  }
+  if(url.endsWith('/uploads')){
+   num++;return Response.json({data:{uploads:[{path:'assets/'+num,upload_url:'https://storage.googleapis.com/assets/'+num,mime_type:'image/png'}]}})
+  }
+  if(url.endsWith('/uploads/finalize')){
+   assert.equal(input.visible,false);
+   return Response.json({data:{results:[{path:input.uploads[0].path,creation_id:'file_'+num,status:'completed'}]}})
+  }
+  if(url.endsWith('/designs/result'))return Response.json({data:{
+   design:{web_url:'https://www.magnific.com/app/design/result'},
+   pages:[{width:1200,height:600,blocks:[{x:0,y:0,width:1200,height:600,creation_identifier:'back'},
+    {x:100,y:100,children:[{x:0,y:20,width:400,height:120,creation_identifier:'front'}]},{visible:false,x:0,y:0,width:4,height:4,creation_identifier:'hidden'}]}]
+  }});
+  if(url.endsWith('?dry_run=true')){payload=input;return Response.json({data:{credits:price,certainty:'exact'}})}
+  if(url.endsWith('/images/retouch')||url.endsWith('/designs/auto-layers')){
+   assert.deepEqual(input,payload);paid++;
+   if(fail)return new Response('',{status:422});
+   return Response.json({data:[{creation_id:'result'}]},{status:202})
+  }
+  return regular(url,options)
+ };
+ return {...app,stage,info:()=>({paid,puts,price,payload}),price:n=>price=n,fail:()=>fail=true}
+}
+test('Only the author can edit with staged PNGs, a mask must match, duplicate retries are free',async t=>{
+ const {api,a,b,login,job,state,stage,info,price}=mockEdit(t),key=await login(a),other=await login(b);
+ assert.equal((await stage('')).status,401);
+ const image=(await (await stage(key)).json()).handle,mask=(await (await stage(key)).json()).handle;
+ const item={...job(),image,mask,flow:'retouch',text:'Красная варежка',price:80};
+ assert.equal((await api('generate',item,other)).status,400);
+ assert.equal((await api('generate',{...item,mask:(await (await stage(key,15)).json()).handle},key)).status,400);
+ assert.equal(info().puts,3);
+ price(83);
+ assert.equal((await api('generate',item,key)).status,409);assert.equal(info().paid,0);
+ price(80);
+ const parallel=await Promise.all([api('generate',item,key),api('generate',item,key)]);
+ assert.deepEqual(parallel.map(r=>r.status).sort(),[202,409]);
+ assert.equal(info().payload.edit_type,'precise');assert.equal(info().payload.mask_creation_id,'file_2');
+ assert.equal(info().payload.creation_id,'file_1');assert.match(info().payload.prompt,/варежка/);
+ assert.equal((await api('result',item,other)).status,404);
+ assert.equal((await api('result',item,key)).status,200);assert.equal(info().paid,1);
+ assert.equal((await (await api('status',{},key)).json()).editMode,'retouch');
+ assert.equal(state.balance().remaining,4920)
+});
+test('Auto Layers returns ordered private blocks and protects the monthly budget',async t=>{
+ const {api,a,b,login,job,state,stage,info,price}=mockEdit(t),key=await login(a),other=await login(b);
+ const image=(await (await stage(key)).json()).handle;
+ const item={...job(),image,price:260,flow:'layers',num_layers:10};
+ price(260);
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal(info().payload.num_layers,4);assert.equal(info().payload.separate_texts,false);
+ const manifest=await (await api('result',item,key)).json();
+ assert.equal(manifest.parts.length,2);assert.equal(manifest.parts[1].x,.25);assert.equal(manifest.parts[1].y,.3);
+ assert.equal(manifest.parts[0].id,undefined);
+ const part={id:item.id,index:1};
+ assert.equal((await api('part',part,other)).status,404);
+ assert.equal((await api('part',{...part,index:2},key)).status,404);
+ assert.equal((await api('part',part,key)).headers.get('content-type'),'image/png');
+ assert.equal(state.balance().remaining,4740);
+ state.reserve(crypto.randomUUID(),'team',4700);
+ assert.equal((await api('generate',{...item,id:crypto.randomUUID()},key)).status,409);
+ assert.equal(info().paid,1)
+});
+test('Rejected edit releases the reservation and removes incomplete edit metadata',async t=>{
+ const {api,a,login,job,state,stage,price,fail}=mockEdit(t),key=await login(a);
+ const image=(await (await stage(key)).json()).handle;
+ price(260);fail();
+ assert.equal((await api('generate',{...job(),image,price:260,flow:'layers'},key)).status,502);
+ assert.equal(state.balance().remaining,5000);assert.equal(state.rows('SELECT * FROM edits').length,0)
+});
 test('Public editor, denied API without login, revocation and logout',async t=>{
  const {api,login,env,a,b,stats,job}=setup(t);
  assert.equal((await api('generate',job())).status,401);

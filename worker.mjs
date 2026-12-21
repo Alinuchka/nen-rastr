@@ -1,6 +1,8 @@
 import {imageRequest,printRequest} from './request.mjs';
 import {planIdeas} from './ideas.mjs';
 import {coverResult} from './flows.mjs';
+import {directScene} from './director.mjs';
+import {editPaths,editRequest,designParts,readPNG,uploadPNG} from './editing.mjs';
 
 export const LIMIT = 5000;
 export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
@@ -165,8 +167,11 @@ export class TeamBudget {
   this.rows('CREATE INDEX IF NOT EXISTS jobs_period ON jobs(month)');
   this.rows('CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, elements INTEGER)');
   this.rows('CREATE TABLE IF NOT EXISTS prints (id TEXT PRIMARY KEY, mood TEXT)');
+  this.rows('CREATE TABLE IF NOT EXISTS edit_files (token TEXT PRIMARY KEY, member TEXT, remote TEXT, w INTEGER, h INTEGER, created INTEGER)');
+  this.rows('CREATE TABLE IF NOT EXISTS edits (id TEXT PRIMARY KEY, operation TEXT, mask TEXT, manifest TEXT)');
   this.rows('CREATE TABLE IF NOT EXISTS covers (id TEXT PRIMARY KEY, mode TEXT, estimate INTEGER, settled INTEGER DEFAULT 0)');
   this.rows('CREATE TABLE IF NOT EXISTS ideas_usage (member TEXT PRIMARY KEY, attempts INTEGER, started INTEGER, last INTEGER)');
+  this.rows('CREATE TABLE IF NOT EXISTS prepared (digest TEXT PRIMARY KEY, expires INTEGER)');
  }
  balance(){
   const month=period();
@@ -180,7 +185,8 @@ export class TeamBudget {
   const scene=latest&&this.one('SELECT elements FROM scenes WHERE id=?',latest.id);
   const photo=latest&&this.one('SELECT mood FROM prints WHERE id=?',latest.id);
   const cover=latest&&this.one('SELECT mode FROM covers WHERE id=?',latest.id);
-  return {...this.balance(),latestId:latest?.id||null,sceneCount:scene?.elements||0,coverMode:photo?'print':cover?.mode||null,printMood:photo?.mood||null};
+  const edit=latest&&this.one('SELECT operation FROM edits WHERE id=?',latest.id);
+  return {...this.balance(),latestId:latest?.id||null,editMode:edit?.operation||null,sceneCount:scene?.elements||0,coverMode:photo?'print':cover?.mode||null,printMood:photo?.mood||null};
  }
  // A single SQLite statement in one team object decides both concurrency and retries.
  reserve(id,member,price){
@@ -194,7 +200,7 @@ export class TeamBudget {
  }
  async route(req){
   const path=new URL(req.url).pathname;
-  const input=await smallJson(req);
+  const input=path==='/api/stage'?{}:await smallJson(req);
   if(!input||typeof input!=='object'||Array.isArray(input))return error('Некорректный запрос.');
   const codes=config(this.env);
   if(!codes.length)return send({enabled:false});
@@ -215,6 +221,8 @@ export class TeamBudget {
    this.rows('DELETE FROM scenes WHERE id NOT IN (SELECT id FROM jobs)');
    this.rows('DELETE FROM prints WHERE id NOT IN (SELECT id FROM jobs)');
    this.rows('DELETE FROM covers WHERE id NOT IN (SELECT id FROM jobs)');
+   this.rows('DELETE FROM edits WHERE id NOT IN (SELECT id FROM jobs)');
+   this.rows('DELETE FROM edit_files WHERE created<?',now-3600000);
    if(this.one('SELECT count FROM attempts WHERE ip=?',ip)?.count>=10)return error('Слишком много попыток. Повторите через 10 минут.',429);
    if(!allowed.includes(member)){
     this.rows('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1',ip,now+600000);
@@ -233,6 +241,29 @@ export class TeamBudget {
   }
   if(path==='/api/status')return send(this.memberState(member));
   const {id,text,count,quality}=input;
+  if(path==='/api/stage'){
+   const png=await readPNG(req);
+   if(!png)return error('Нужен PNG до 12 МБ, не больше 4096 пикселей по стороне и 8,5 Мп.');
+   if(this.one('SELECT COUNT(*) AS n FROM edit_files WHERE member=? AND created>?',member,now-3600000).n>=60)
+    return error('Загрузки временно ограничены. Попробуйте позже.',429);
+   const handle=crypto.randomUUID();
+   this.rows('INSERT INTO edit_files VALUES(?,?,NULL,?,?,?)',handle,member,png.w,png.h,now);
+   let remote;
+   try{
+    let folder=this.env.MAGNIFIC_FOLDER;
+    if(!folder){
+     const last=this.one('SELECT remote FROM jobs WHERE member=? AND remote IS NOT NULL AND id IN (SELECT id FROM prints) ORDER BY created DESC LIMIT 1',member);
+     if(last){
+      const owner=await this.api('/creations/'+last.remote);
+      if(owner.ok)folder=(await owner.json()).data?.folder_reference
+     }
+    }
+    remote=await uploadPNG(this.api.bind(this),png.blob,folder||'personal')
+   }
+   catch(e){return error((/^(Magnific |Адрес загрузки|Не удалось передать)/.test(e.message)?e.message:'Сбой при загрузке в Magnific.')+' Списания не было.',502)}
+   this.rows('UPDATE edit_files SET remote=? WHERE token=?',remote,handle);
+   return send({handle},201)
+  }
   if(path==='/api/ideas'){
    if(typeof text!=='string'||!text.trim()||text.length>1600||![2,3].includes(count))return error('Проверьте тему и число объектов.');
    // Keep only counters. No headlines, concepts, account keys or image requests.
@@ -243,25 +274,65 @@ export class TeamBudget {
    try{return send({ideas:await planIdeas(this.env.AI,text,count)})}
    catch{return error('Сейчас не получилось подобрать образы. Попробуйте ещё раз чуть позже.',503)}
   }
-  if(path==='/api/result'){
+  if(path==='/api/result'||path==='/api/part'){
    const job=typeof id==='string'&&uuid.test(id)&&this.one('SELECT remote FROM jobs WHERE id=? AND member=?',id,member);
    if(!job)return error('Запрос не найден.',404);
    if(!job.remote)return error('Генерация пока не подтверждена. Проверьте историю Magnific.',409);
    const cover=this.one('SELECT * FROM covers WHERE id=?',id);
+   const edit=this.one('SELECT * FROM edits WHERE id=?',id);
+   if(path==='/api/part'){
+    const part=Number.isInteger(input.index)&&input.index>=0&&edit?.operation==='layers'&&JSON.parse(edit.manifest||'null')?.parts?.[input.index];
+    if(!part)return error('Слой не найден.',404);
+    return this.result(part.id)
+   }
+   if(edit?.operation==='layers')return this.layerResult(job.remote,edit);
    try{return cover ? await this.flowResult(job.remote,cover) : await this.result(job.remote)}
    catch{return error('Не удалось загрузить готовое изображение. Проверьте результат ещё раз без новой оплаты.',502)}
   }
-  if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
-  let payload;
+  if(!['/api/quote','/api/generate','/api/brief'].includes(path))return error('Неизвестный адрес.',404);
+  let payload,mask,artBrief;
   const print=input.flow==='print';
-  if(Object.hasOwn(input,'flow')&&!print)return error('Редактор обновился. Обновите страницу. Кредиты не списаны.',409);
+  const preview=path==='/api/brief';
+  if(preview&&!print)return error('Укажите сюжет коллажа.');
+  const edit=typeof input.flow==='string'&&Object.hasOwn(editPaths,input.flow);
+  const route=edit?editPaths[input.flow]:model;
+  if(Object.hasOwn(input,'flow')&&!print&&!edit)return error('Редактор обновился. Обновите страницу. Кредиты не списаны.',409);
+  if(edit){
+   const staged=v=>typeof v==='string'&&uuid.test(v)&&this.one('SELECT remote,w,h FROM edit_files WHERE token=? AND member=? AND created>?',v,member,now-3600000);
+   const source=staged(input.image);
+   mask=staged(input.mask);
+   if(!source?.remote||input.flow==='retouch'&&(!mask?.remote||mask.w!==source.w||mask.h!==source.h))return error('Фото или маска недоступны. Выберите область заново.');
+   try{payload=editRequest(input.flow,source.remote,mask?.remote,text)}catch(e){return error(e.message)}
+  }else
   try{
    payload=print?printRequest(input):imageRequest({text,count,quality,idea:input.idea,direct:input.direct===true,aspect:input.aspect});
   }catch{return error('Проверьте описание и формат.') }
-  if(this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
+  if(!preview&&this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
-  const quote=await this.api(model+'?dry_run=true',payload);
+  if((path==='/api/generate'||preview)&&print){
+   if(!preview&&(typeof id!=='string'||!uuid.test(id)||this.one('SELECT id FROM jobs WHERE id=?',id)))return error('Проверьте номер запроса.',409);
+   const keyFor=value=>digest(JSON.stringify([member,text,input.mood,input.aspect,value]));
+   this.rows('DELETE FROM prepared WHERE expires<=?',now);
+   if(!preview&&typeof input.prepared==='string'&&input.prepared){
+    if(!this.one('SELECT digest FROM prepared WHERE digest=? AND expires>?',await keyFor(input.prepared),now))
+     return error('Описание устарело. Обновите промпт перед генерацией. Списания не было.',409);
+    artBrief=input.prepared
+   }else{
+    this.rows('DELETE FROM ideas_usage WHERE started<=?',now-3600000);
+    if(this.one('SELECT attempts FROM ideas_usage WHERE member=?',member)?.attempts>=60)return error('Лимит подготовки описаний на час исчерпан. Списания не было.',429);
+    this.rows('INSERT INTO ideas_usage VALUES(?,1,?,?) ON CONFLICT(member) DO UPDATE SET attempts=attempts+1,last=excluded.last',member,now,now);
+    try{artBrief=await directScene(this.env.AI,input)}
+    catch{return error('Не удалось подготовить промпт. Генерация не запускалась, кредиты не списаны. Повторите позже.',503)}
+   }
+   if(preview){
+    this.rows('INSERT OR REPLACE INTO prepared VALUES(?,?)',await keyFor(artBrief),Date.now()+3600000);
+    return send({artBrief})
+   }
+   payload=printRequest(input,artBrief)
+  }
+  const quote=await this.api(route+'?dry_run=true',payload);
+  if(edit&&!quote.ok)return error('Magnific не подтвердил цену операции ('+quote.status+'). Генерация не запущена.',502);
   if(!quote.ok)return priceFailure(quote,quote.status===401 ? await this.checkAccount() : undefined);
   const price=(await quote.json()).data;
   if(!price||price.certainty!=='exact'||!Number.isSafeInteger(price.credits)||price.credits<=0)return error('Точная цена неизвестна. Генерация не запущена.',409);
@@ -273,12 +344,14 @@ export class TeamBudget {
   if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
   if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
   if(print)this.rows('INSERT INTO prints (id,mood) VALUES(?,?)',id,input.mood);
+  if(edit)this.rows('INSERT INTO edits (id,operation,mask) VALUES(?,?,?)',id,input.flow,mask?.remote||null);
   // Never resend an uncertain paid request, even on an upstream timeout.
-  const response=await this.api(model,payload);
+  const response=await this.api(route,payload);
   if(!response.ok){
    if([400,401,402,403,404,422,429].includes(response.status)){
     this.rows('DELETE FROM jobs WHERE id=? AND remote IS NULL',id);
     if(print)this.rows('DELETE FROM prints WHERE id=?',id);
+    if(edit)this.rows('DELETE FROM edits WHERE id=?',id);
     return error('Magnific отклонил запрос. Резерв снят.',502);
    }
    return error('Нет подтверждения от Magnific. Резерв сохранён во избежание перерасхода.',502);
@@ -287,8 +360,23 @@ export class TeamBudget {
   const remote=(Array.isArray(data)?data[0]:data)?.creation_id;
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
-  if(!print&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
-  return send({...this.balance(),id,latestId:id,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!print&&count>1?count:0},202);
+  if(!edit&&!print&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
+  return send({...this.balance(),id,latestId:id,editMode:edit?input.flow:null,artBrief,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!edit&&!print&&count>1?count:0},202);
+ }
+ async layerResult(remote,edit){
+  let manifest=JSON.parse(edit.manifest||'null');
+  if(!manifest){
+   const check=await this.api('/creations/'+remote);
+   if(!check.ok)return error('Не удалось проверить слои в Magnific.',502);
+   const status=(await check.json()).data?.status;
+   if(['queued','pending','processing','in_progress'].includes(status))return send({pending:true},202);
+   if(status!=='completed')return error('Magnific не смог разделить фото. Проверьте историю.',502);
+   const result=await this.api('/designs/'+remote);
+   if(!result.ok)return error('Дизайн готов, но его слои пока не загрузились. Повторите проверку результата.',502);
+   manifest=designParts((await result.json()).data);
+   if(manifest.parts.length>1)this.rows('UPDATE edits SET manifest=? WHERE id=?',JSON.stringify(manifest),edit.id)
+  }
+  return send({parts:manifest.parts.map(({id,...geometry})=>geometry),web:manifest.web})
  }
  async checkAccount(){
   // Distinguish invalid credentials from a model-specific failure. Discard account data.

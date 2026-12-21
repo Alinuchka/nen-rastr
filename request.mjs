@@ -1,10 +1,11 @@
 // One unprinted, interacting group. Background, outline and the screen live in Rastr.
 const themes=new Set('holiday quiet play comic warm calm loud dream night party school talk summer autumn minimal'.split(' '));
-export function printRequest({text,aspect,mood}){
+export function printRequest({text,aspect,mood},direction=''){
  if(typeof text!=='string'||!text.trim()||text.length>1600||!themes.has(mood)||!['16:9','4:3','1:1','4:5','9:16'].includes(aspect))throw new TypeError('Invalid photo brief');
  const tone=mood==='holiday'?'New Year. Keep a single vivid red accent in the requested holiday prop or costume. No added festive decorations.':'Keep the requested mood and any explicitly specified accent color. No additional props or decoration.';
  const prompt='Produce one isolated, continuous-tone photographic cutout on genuine transparent alpha for an editorial photomontage. Photograph this exact interaction as ONE shared moment, not separate assets. Scene: '+text.trim()+'\n'+tone+' Use a candid, human, believable instant. Express the story through the exact eyeline, pose, physical contact and relative scale in the brief. Strong clear silhouettes, realistic anatomy. Keep hands, faces and key contact points completely legible, with a little breathing room above them. Frame tightly. Crop torsos at the bottom edge where appropriate. Preserve negative space between profiles. Clean true black and white documentary photography with natural midtones and fine hair, one spot color only where specified. No color in skin. Smooth unprinted photo. Absolutely no dots, grain, paper texture, illustration, white borders, lettering, scenery, background graphics, floor or cast shadows. Isolate the whole action together against transparent space.';
- return {prompt,transparent_background:true,aspect_ratio:aspect,resolution:'2k',count:1}
+ const directed=direction?prompt.replace('Scene: '+text.trim(),()=>'Scene: '+direction):prompt;
+ return {prompt:directed,transparent_background:true,aspect_ratio:aspect,resolution:'2k',count:1}
 }
 export function imageRequest({text,count,quality,idea,aspect,direct}){
  if(typeof text!=='string'||!text.trim()||text.length>2500||![1,2,3].includes(count)||!['low','medium'].includes(quality))throw new TypeError('Проверьте описание, качество и число объектов.');

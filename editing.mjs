@@ -1,0 +1,66 @@
+// A remote ID is never accepted from the browser. The server binds uploaded
+// images, masks and returned design blocks to the active team member.
+const validId=s=>typeof s==='string'&&/^[\w-]{1,80}$/.test(s);
+export const editPaths={retouch:'/images/retouch',layers:'/designs/auto-layers'};
+export function editRequest(flow,image,mask,text){
+ if(!validId(image))throw Error('Фото недоступно.');
+ if(flow==='layers')return {creation_id:image,num_layers:4,separate_texts:false,vectorize:false,name:'НЭН Фотосцена'};
+ if(flow!=='retouch'||!validId(mask)||image===mask||typeof text!=='string'||!text.trim()||text.length>1100)throw Error('Опишите, что должно появиться в выделенной области.');
+ return {creation_id:image,mask_creation_id:mask,mode:'replace',edit_type:'precise',model:'retouch-precise-ideogram-4-5',
+  prompt:'Replace only the selected object with: '+text.trim()+'. Match its position, scale, the direction of light, perspective, and any contact with hands and surrounding subjects. Natural photographic details. Match the original monochrome and any explicitly requested colour. No lettering, graphic effects, outlines, grain or halftone.'}
+}
+export async function readPNG(req){
+ const max=12*1024*1024;
+ if(req.headers.get('content-type')!=='image/png'||Number(req.headers.get('content-length'))>max)return null;
+ const stream=req.body?.getReader();if(!stream)return null;
+ const chunks=[];let n=0;
+ for(;;){
+  const {done,value}=await stream.read();if(done)break;
+  n+=value.length;if(n>max){await stream.cancel();return null}
+  chunks.push(value)
+ }
+ const blob=new Blob(chunks,{type:'image/png'});
+ if(n<45)return null;
+ const header=new Uint8Array(await blob.slice(0,24).arrayBuffer());
+ if(![137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82].every((v,i)=>header[i]===v))return null;
+ const view=new DataView(header.buffer),w=view.getUint32(16),h=view.getUint32(20);
+ if(w<8||h<8||w>4096||h>4096||w*h>8500000)return null;
+ return {blob,w,h}
+}
+export async function uploadPNG(api,blob,folder_reference='personal'){
+ const request=await api('/uploads',{folder_reference,mime_type:'image/png',count:1});
+ if(!request.ok)throw Error('Magnific не выдал адрес загрузки ('+request.status+'). Проверьте проект и доступ к Uploads.');
+ const target=(await request.json()).data?.uploads?.[0];
+ if(!target?.upload_url||!target.path||target.mime_type!=='image/png')throw Error('Magnific не принял формат PNG.');
+ const u=new URL(target.upload_url);
+ if(u.protocol!=='https:'||u.port||u.username||u.password||!/(^|\.)(storage\.googleapis\.com|storage\.cloud\.google\.com|amazonaws\.com|r2\.cloudflarestorage\.com|freepik\.com|magnific\.com|pikaso\.me|cdnpk\.net)$/i.test(u.hostname))throw Error('Адрес загрузки Magnific не поддерживается.');
+ const put=await fetch(u,{method:'PUT',body:blob,headers:{'Content-Type':'image/png'},redirect:'manual',signal:AbortSignal.timeout(45000)});
+ if(!put.ok)throw Error('Не удалось передать PNG в Magnific ('+put.status+').');
+ const complete=await api('/uploads/finalize',{folder_reference,visible:false,uploads:[{path:target.path,file_name:'Rastr.png'}]});
+ if(!complete.ok)throw Error('Magnific не завершил загрузку ('+complete.status+').');
+ const result=(await complete.json()).data?.results?.find(r=>r.path===target.path);
+ if(!validId(result?.creation_id)||result.status==='failed')throw Error('Magnific не обработал PNG.');
+ return result.creation_id
+}
+export function designParts(data){
+ const page=data?.pages?.[0],parts=[];
+ const url=data?.design?.web_url;
+ const web=typeof url==='string'&&/^https:\/\/(?:www\.)?magnific\.com\//i.test(url)?url:null;
+ const w=page?.width,h=page?.height;
+ if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return {parts,web};
+ function add(blocks,ox=0,oy=0,depth=0){
+  if(!Array.isArray(blocks)||depth>6)return;
+  for(const block of blocks){
+   if(!block||block.hidden||block.visible===false||block.opacity===0||parts.length>=12)continue;
+   const box=block.box||block,x=Number(box.x)+ox,y=Number(box.y)+oy;
+   if(!Number.isFinite(x+y))continue;
+   if(block.children?.length){add(block.children,x,y,depth+1);continue}
+   const id=block.creation_identifier,W=box.width,H=box.height;
+   if(!validId(id)||!Number.isFinite(W+H)||W<=0||H<=0||W>4*w||H>4*h)continue;
+   parts.push({id,x:(x+W/2)/w,y:(y+H/2)/h,width:W/w,height:H/h,rotation:Number(block.rotation)||0,
+    name:typeof block.name==='string'?block.name.slice(0,55):''})
+  }
+ }
+ add(page.blocks);
+ return {parts,web}
+}

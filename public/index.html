@@ -111,6 +111,22 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 @media(max-width:760px){#briefModes button,.flows #generate{font-size:14px}}
 #press{padding:16px 20px}#press .label{margin-top:9px}.screenSwitch{display:flex;align-items:center;font-size:12px;gap:6px;cursor:pointer}.screenSwitch input{accent-color:var(--blue);width:16px;height:16px}#print[hidden]{display:none}
 #press .row{gap:4px}#press h2{margin:0}.story .model{margin-top:4px}
+#focusReplace{pointer-events:auto;background:#fff;color:#3e37ce;padding:0 12px;min-height:36px;border:1px solid #dcdafc;box-shadow:0 1px 5px #1f22540c;font-size:13px;white-space:nowrap}
+#focusReplace.on{background:#4941df;color:white}
+#art.picking #box{display:none}
+#art.picking canvas{cursor:crosshair!important}
+#briefResult{margin:8px 0;font-size:12px;line-height:1.55;color:#555568;overflow-wrap:anywhere}
+#briefResult summary{cursor:pointer;color:#473cca;font-weight:600}
+#briefResult p{margin:6px 0}
+#previewBrief{padding:0;margin:6px 0 0;min-height:26px;font-size:12px}
+.photoOps{display:grid;gap:7px;margin-top:12px}
+.photoOps button{font-size:13px;padding:7px;line-height:1.35}
+#info .editEntry{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+#info .editEntry input{flex:1;min-width:170px;height:40px;border-radius:9px;border:1px solid #cfcfe2;padding:0 12px;font:inherit}
+#info .editEntry button{width:auto;min-height:40px;margin:0}
+#info .editEntry small{width:100%;text-align:left}
+@media(max-width:1150px){#focusReplace{padding:0 7px;font-size:12px}#focusReplace svg{display:none}.toolrow{left:8px;right:8px}}
+@media(max-width:450px){#focusReplace{font-size:11px;padding:0 5px}#format{max-width:107px;padding:0 4px}.toolrow button{padding:0 5px}}
 </style>
 </head><body>
 <header><div class="brand"><svg id="logo" viewBox="0 0 42 42" width="36" height="36" aria-hidden="true"></svg>Растр<span>НЭН</span></div>
@@ -121,6 +137,8 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 <section class="story flows" id="story"><h2 id="storyTitle">Сюжет коллажа</h2>
 <small id="briefHint" hidden></small>
 <textarea id="topic" rows="3" maxlength="1600" placeholder="Например, почему дети боятся темноты?">Почему дети так рано встают в выходные?</textarea>
+<button id="previewBrief" class="link" hidden>Посмотреть промпт · 0 кр.</button>
+<details id="briefResult" hidden><summary>Как ИИ уточнил сюжет</summary><p id="prepared"></p></details>
 <label id="ownLabel" title="Описанный сюжет сразу отправится в Magnific без подбора других идей"><input type="checkbox" id="ownScene">У меня готовый сюжет</label>
 <div id="ideas" hidden>
  <div class="row"><button id="think" title="Варианты по теме без генерации картинок">Предложить идеи</button><small>0 кр.</small></div>
@@ -157,6 +175,7 @@ dialog:has(.lasso){width:min(1080px,96vw);max-width:96vw;padding:16px;max-height
 </aside>
 <article>
 <div class="toolrow"><div class="cluster"><button data-icon="undo" id="undo" title="Отменить · Ctrl Z"></button><button data-icon="redo" id="redo" title="Вернуть · Ctrl Shift Z"></button></div>
+<button id="focusReplace" data-icon="spark" aria-pressed="false" title="Нажмите здесь, затем укажите предмет на фото">Заменить объект</button>
 <select id="format" aria-label="Размер холста">
 <option value="1200x630">1200 × 630</option><option value="1366x995">1366 × 995</option><option value="1080x1350">1080 × 1350</option><option value="1080x1080">1080 × 1080</option><option value="1080x1920">1080 × 1920</option><option value="1920x1080">1920 × 1080</option></select>
 </div>
@@ -492,12 +511,21 @@ function properties(){
  let text=el('textarea');text.rows=2;text.id='replacement';text.maxLength=1800;text.placeholder='Чем заменить? Например, чашкой кофе';text.setAttribute('aria-label','Описание замены');text.value=l.prompt;
  const replace=btn(team.connected?priceLabel('Заменить'):'Промпт для замены','spark','replace full',()=>generate('replace',text.value));
  if(l.cover||l.name==='Фотосцена'){
-  s.append(el('small','sub',l.cover?'Плоское изображение. Халфтон добавляет новый узор поверх исходника.':'Герои двигаются вместе. Чтобы отделить деталь, выберите её лассо.'));
+   s.append(el('small','sub',l.cover?'На фото уже может быть печатная фактура.':'Сцену можно править по частям. Выберите действие ниже.'));
  }else{
-  replace.id="replaceTeam";s.append(text,replace)
+  if(l.kind!=='photo'){replace.id="replaceTeam";s.append(text,replace)}
  }
  s.append(btn('Загрузить своё фото','upload','link',()=>upload(false)));
- if(l.kind==='photo')s.append(btn('Лассо · разделить слой',null,'outline full mt',()=>separateLayer(l)));
+ if(l.kind==='photo'){
+  const ops=el('div','photoOps');
+  ops.append(btn('Заменить объект','spark','replace full',()=>separateLayer(l,true)),
+   btn('Разобрать на слои · Magnific',null,'outline full',()=>askLayers(l)),
+   btn('Лассо · отделить вручную',null,'link',()=>separateLayer(l)));
+  if(!l.cover&&l.name!=='Фотосцена'){
+   const more=el('details');more.append(el('summary','','Заменить весь слой'),text,replace);replace.id='replaceTeam';ops.append(more)
+  }
+  s.append(ops)
+ }
  s=section(out,'Положение');
  range(s,'Размер',l,'h',5,200,'%',100,old=>{if(l.kind!=='photo')l.w*=l.h/old;limitSize(l)});
  range(s,'Поворот',l,'angle',-180,180,'°');
@@ -535,7 +563,7 @@ function loadControls(){
 function insert(l){if(doc.layers.length>=24)return notice('Максимум 24 слоя');remember();doc.layers.push(l);idx=doc.layers.length-1;editing=true;mode='obj';refresh()}
 function reorder(i,j){if(i<0||j<0||j>=doc.layers.length||!doc.layers[i]||i===j)return;remember();doc.layers.splice(j,0,doc.layers.splice(i,1)[0]);idx=j;mode='obj';layers();redraw();properties();changeTab('obj')}
 function limitSize(l){const {w,h}=dims(l),ratio=Math.max(w/doc.w/2.4,h/doc.h/2,Math.hypot(w,h)/3400,1);l.h/=ratio;if(l.kind!=='photo')l.w/=ratio}
-$('topic').oninput=e=>{doc.topic=e.target.value;syncIdeas();scheduleDraft()};
+$('topic').oninput=e=>{doc.topic=e.target.value;doc.artBrief='';$('briefResult').hidden=true;proof=null;syncIdeas();scheduleDraft()};
 $('topic').onchange=()=>{if(validTheme(doc.mood)==='auto')stylePicker()};
 $('objTab').onclick=()=>{editing=true;changeTab('obj')};$('pageTab').onclick=()=>changeTab('page');
 function printDefaults(w,h){
@@ -642,6 +670,13 @@ function hit(x,y){
 art.onpointerdown=e=>{
  if(job||e.button!==0||drag)return;
  const [x,y]=point(e),type=e.target.tagName;
+ if(picking){
+  e.preventDefault();
+  const i=hit(x,y),l=doc.layers[i];
+  if(l?.kind!=='photo')return notice('Нажмите на предмет внутри фотографии. Esc — выйти из замены.');
+  armReplace(false);choose(i);
+  return separateLayer(l,true,[x,y])
+ }
  if(type==='CANVAS'){let i=hit(x,y);if(i<0){changeTab('page');return}choose(i)}
  const l=active();if(!l)return;
  art.setPointerCapture(e.pointerId);drag={id:e.pointerId,x,y,l,start:{...l},type,changed:false};e.preventDefault()
@@ -667,6 +702,7 @@ art.onlostpointercapture=art.onpointerup=art.onpointercancel=()=>{if(drag?.chang
 document.addEventListener('keydown',e=>{
  if(job||$('modal').open||['TEXTAREA','INPUT','SELECT'].includes(e.target.tagName))return;
  let ctrl=e.ctrlKey||e.metaKey,k=e.code;
+ if(picking&&k==='Escape'){armReplace(false);return}
  let id=ctrl?({KeyS:'save',KeyD:'copy',KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open'})[k]:({Delete:'delete',Backspace:'delete',Escape:'pageTab'})[k];
  if(id){e.preventDefault();$(id).click();return}
  if(!active()||mode==='page'||!k.startsWith('Arrow'))return;
@@ -675,12 +711,27 @@ document.addEventListener('keydown',e=>{
 });
 
 const fail=message=>Error(message);
+let proof=null;
+$('previewBrief').onclick=async()=>{
+ const b=$('previewBrief'),text=$('topic').value.trim(),project=doc;
+ if(job||b.disabled)return;
+ if(!text)return notice('Опишите сюжет.');
+ const input=coverPayload(text),key=JSON.stringify(input);
+ b.disabled=true;b.textContent='Уточняем сюжет…';
+ try{
+  const {artBrief}=await api('brief',input);
+  if(doc!==project||!team.connected||job||key!==JSON.stringify(coverPayload($('topic').value.trim())))return;
+  doc.artBrief=artBrief;proof={key,artBrief,project};
+  $('prepared').textContent=artBrief;$('briefResult').hidden=false;$('briefResult').open=true;scheduleDraft()
+ }catch(e){notice(e.message)}
+ finally{b.disabled=false;b.textContent='Посмотреть промпт · 0 кр.'}
+};
 let team={enabled:false,connected:false},lastRequest=null;
 const number=n=>n.toLocaleString('ru-RU');
 const setText=(button,text)=>{if(button)button.lastChild.textContent=text};
 const prices={low:25,medium:40};
 const priceLabel=label=>label+' · '+number(prices[$('quality').value])+' кр.';
-const coverPrices={print:{price:40,priceEstimated:false}};
+const coverPrices={print:{price:40,priceEstimated:false},retouch:{price:80},layers:{price:260}};
 function coverControls(){
  if(!doc.flow&&doc.topic===$('topic').defaultValue&&!doc.layers.some(l=>l.cover)){
   doc.topic='';$('topic').value=''
@@ -689,12 +740,15 @@ function coverControls(){
  $('story').classList.add('flows');
  $('storyTitle').textContent='Сюжет коллажа';
  $('briefHint').hidden=false;
- $('briefHint').textContent='Опишите действие, взгляд и важные детали. Фон и растр можно поменять после генерации.';
+ $('briefHint').textContent='Напишите сюжет своими словами. ИИ уточнит ракурс, жесты и детали перед генерацией.';
+ $('briefResult').hidden=!doc.artBrief;
+ $('previewBrief').hidden=!team.connected;
+ $('prepared').textContent=doc.artBrief||'';
  $('topic').placeholder='Девочка держит за кончик бороды Деда Мороза и с надеждой смотрит ему в глаза.';
  $('topic').setAttribute('aria-label','Описание сцены');
  $('ideas').hidden=true;$('manual').hidden=true;
  setText($('sceneLoad'),'Загрузить фото');
- $('model').textContent='Magnific · Seedream 5.5';
+ $('model').textContent='Gemma 4 → Seedream 5.5';
  const price=number(coverPrices.print.price)+' кр.';
  setText($('generate'),team.connected?'Создать коллаж · '+price:'Войти по коду НЭН');
  $('flowHint').hidden=team.connected;
@@ -764,7 +818,7 @@ function cost(){
 }
 async function api(action,data={},signal){
  const res=await fetch('/api/'+action,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+   headers:{'Content-Type':data instanceof Blob?'image/png':'application/json'},body:data instanceof Blob?data:JSON.stringify(data),signal});
  if(res.ok&&res.headers.get('content-type')?.startsWith('image/'))return res.blob();
  if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Сервис генерации недоступен.');
  const result=await res.json();
@@ -810,11 +864,12 @@ $('manual').onclick=()=>{const t=$('topic').value.trim();if(t)manual('scene',t);
 $('retry').onclick=()=>{
  if(job||!team.connected)return;
  if(lastRequest)return runTeam(lastRequest,true);
- if(team.latestId)return runTeam({id:team.latestId,action:'recover',project:doc,payload:{}},true);
+ if(team.latestId)return runTeam({id:team.latestId,action:'recover',project:doc,payload:{},editMode:team.editMode},true);
 };
 function startTeam(action,text){
  if(action==='scene'&&team.collageFlows){
   const payload=coverPayload(text);
+   if(proof?.project===doc&&proof.key===JSON.stringify(payload))payload.prepared=proof.artBrief;
   return runTeam({action:'cover',payload,id:crypto.randomUUID(),project:doc,...coverPrices[payload.flow],month:team.month},false)
  }
  const count=action==='scene'?+$('count').value:1,quality=$('quality').value;
@@ -834,7 +889,12 @@ async function runTeam(ctx,resume){
  for(const node of document.querySelectorAll('header,aside,.toolrow,.bottom'))node.inert=true;
  $('busy').hidden=false;
  try{
-  if(!resume){
+   if(!resume){
+   if(action==='retouch'||action==='layers'){
+    $('stage').textContent=action==='layers'?'Передаём фото в Magnific':'Передаём фото и маску в Magnific';
+    $('detail').textContent='Кредиты пока не расходуются.';
+    await stageEdit(ctx,signal)
+   }
    if(action==='scene'&&!payload.direct){
     payload.idea=currentIdea();
     if(thinking||!payload.idea){
@@ -852,21 +912,30 @@ async function runTeam(ctx,resume){
     }
    }
    signal.throwIfAborted();
-   $('stage').textContent=payload.flow==='invent'?'Подбираем идею и собираем коллаж':payload.flow?'Собираем коллаж по вашей идее':'Создаём изображение в Magnific';
+   $('stage').textContent=action==='cover'?'Уточняем промпт и собираем сцену':action==='layers'?'Разбираем фото на слои':action==='retouch'?'Заменяем выделенный объект':'Создаём изображение в Magnific';
    $('detail').textContent='Можно остановить ожидание. Уже начатый запрос может быть оплачен.';
    $('cancel').textContent='Не ждать';
    sent=true;
    const previous=lastRequest;
    lastRequest=ctx;
    try{team=await api('generate',{id,...payload,price,month,priceEstimated:ctx.priceEstimated},signal)}
-   catch(e){if(e.rejected&&team.connected)lastRequest=previous;throw e}
+   catch(e){if(e.rejected&&team.connected)lastRequest=previous;if(payload.prepared&&e.rejected)proof=null;throw e}
+   ctx.artBrief=team.artBrief;
    cost()
   }
-  for(let n=0;n<(action==='cover'||action==='recover'?120:65);n++){
+  for(let n=0;n<(action==='cover'||action==='recover'||action==='layers'||action==='retouch'?120:65);n++){
    if(n>0)await new Promise(ok=>setTimeout(ok,3000));
    signal.throwIfAborted();
    const img=await api('result',{id},signal);
    if(img.pending)continue;
+   if(Array.isArray(img.parts)){
+    try{await layerPreview(ctx,img,signal);lastRequest=null}
+    catch(e){
+     if(!img.web||signal.aborted)throw e;
+     const panel=modal('Дизайн готов');panel.append(el('p','',e.message+' Можно открыть дизайн или повторить проверку без оплаты.'));designLink(panel,img.web)
+    }
+    return
+   }
    if(!(img instanceof Blob)||img.size>18000000)throw Error('Проверьте размер изображения в Magnific.');
    const src=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(img)});
    signal.throwIfAborted();
@@ -874,8 +943,19 @@ async function runTeam(ctx,resume){
    const dest=doc.layers.indexOf(target);
    try{
     if(ctx.project!==doc||action==='replace'&&dest<0)throw Error('Проект изменился. Скачайте результат и загрузите его в нужный макет.');
-    if(action==='recover')await previewRecovered(src,img);
-    else if(action==='cover')await openPrint(src,text,payload.mood);
+    if(action==='retouch'){
+     const merged=await mergeRetouch(ctx,src);
+     signal.throwIfAborted();editPreview(ctx,merged,img)
+    }
+    else if(action==='recover'&&ctx.editMode==='retouch'){
+     const panel=modal('Последняя замена'),view=el('img');view.src=src;view.style.cssText='max-width:100%;max-height:42vh';
+     panel.append(view,btn('Добавить отдельным слоем',null,'blue full mt',async()=>{
+      const m=await decode(src);
+      insert(layer({src,name:'Замена Magnific',x:.5,y:.5,h:Math.min(1,doc.w/doc.h*m.height/m.width),keepColor:true,outline:0},true));$('modal').close()
+     }),btn('Скачать исходник','down','link full',()=>save(img,imageExtension(img))))
+    }
+    else if(action==='recover')await previewRecovered(src,img);
+    else if(action==='cover')await openPrint(src,text,payload.mood,ctx.artBrief);
     else if(action==='scene')await composeScene(src,count,text,payload.idea);
     else{
      const part=await trim(src,true);
@@ -932,7 +1012,7 @@ function cleanMatte(d,w,h){
  }
  return cleared
 }
-async function openPrint(src,text,mood){
+async function openPrint(src,text,mood,artBrief=''){
  const im=await decode(src),{w,h}=doc;
  const c=newCanvas(im.width,im.height),g=c.getContext('2d',{willReadFrequently:true});
  g.drawImage(im,0,0);
@@ -948,10 +1028,10 @@ async function openPrint(src,text,mood){
  const variant=keep?doc.variant||0:0,tone=keep&&doc.tone>=0?doc.tone:0;
  const plan=artDirection(text,variant,{x:.61,y:.48},w,h,theme,tone);
  const h0=coverHeight(im,w,h);
- const focus=layer({name:'Фотосцена',prompt:text,src,keepColor:true,outline:Math.round(Math.min(w,h)*.009),
+ const focus=layer({name:'Фотосцена',prompt:text,src,keepColor:true,outline:Math.round(Math.min(w,h)*.019),
   contrast:9,light:1,strength:100,x:.5,y:h0<1?1-h0/2:.5,h:h0},true);
  const next={version:1,w,h,topic:text,name:text.slice(0,60)||'Коллаж НЭН',bg:plan.bg,flow:'print',mood:choice,
-  variant,tone,styled:true,...printDefaults(w,h),
+  variant,tone,styled:true,artBrief,...printDefaults(w,h),
   layers:[...plan.shapes.map(s=>layer(s)),focus]};
  remember();doc=next;idx=doc.layers.length-1;mode='obj';editing=false;zoom=1;
  loadControls();refresh();notice('Сцена готова. Фон и печатный растр можно менять бесплатно.')
@@ -1012,6 +1092,150 @@ async function previewRecovered(src,img){
 $('ownScene').onchange=$('count').onchange=$('quality').onchange=cost;
 $('look').onclick=()=>restyle();
 $('lasso').onclick=()=>separateLayer();
+let picking=false;
+function armReplace(on){
+ picking=on;art.classList.toggle('picking',on);
+ const b=$('focusReplace');b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
+ setText(b,on?'Отмена выбора':'Заменить объект');
+ if(on)notice('Нажмите на предмет на холсте. Для выхода нажмите Esc.')
+}
+$('focusReplace').onclick=()=>{
+ if(!doc.layers.some(l=>l.kind==='photo'&&!l.hidden))return notice('Сначала загрузите фотографию или создайте коллаж.');
+ armReplace(!picking)
+};
+function askLayers(target){
+ if(job)return;
+ if(!team.connected)return $('sign').click();
+ const panel=modal('Разобрать фото на слои');
+ const start=btn('Разобрать · '+coverPrices.layers.price+' кр.','spark','blue full mt',()=>{
+  if(job)return;
+  $('modal').close();startEdit('layers',target)
+ });
+ panel.append(el('p','','Magnific получит фото «'+target.name+'» без фона Растра, обводки и точек. Он попробует разделить его на несколько изображений, максимум четыре. Результат можно будет проверить до применения.'),
+ el('small','sub','Количество слоёв зависит от сцены. Если детали перекрываются, модель может изменить их.'),start)
+}
+function startEdit(action,target,text='',mask=null){
+ if(job||!target||!doc.layers.includes(target))return;
+ if(!team.connected)return $('sign').click();
+ const ctx={action,target,project:doc,id:crypto.randomUUID(),mask,payload:{flow:action,text},price:coverPrices[action].price,month:team.month};
+ return runTeam(ctx,false)
+}
+async function stageCanvas(c,signal){
+ const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));
+ if(!blob||blob.size>12*1024*1024)throw Error('PNG превышает 12 МБ. Уменьшите исходную фотографию.');
+ const out=await api('stage',blob,signal);
+ if(!out.handle)throw Error('Фото не загрузилось. Списания не было.');
+ return out.handle
+}
+async function stageEdit(ctx,signal){
+ const image=images.get(ctx.target.src);
+ if(!image||!ctx.project.layers.includes(ctx.target))throw Error('Выберите исходное фото ещё раз.');
+ if(image.width>4096||image.height>4096||image.width*image.height>8500000)throw Error('Уменьшите исходное фото до 4096 пикселей по стороне и 8,5 Мп.');
+ const c=newCanvas(image.width,image.height);
+ c.getContext('2d').drawImage(image,0,0);
+ ctx.payload.image=await stageCanvas(c,signal);
+ if(ctx.mask)ctx.payload.mask=await stageCanvas(ctx.mask,signal)
+}
+function rawMask(scene,mask){
+ const p=scene.parts[0],{width:w,height:h}=p.im;
+ const canvas=newCanvas(w,h),g=canvas.getContext('2d',{willReadFrequently:true});
+ const matrix=new DOMMatrix([p.a,p.b,p.u,p.v,p.e,p.f]).inverse();
+ g.setTransform(matrix);g.drawImage(mask,0,0);g.resetTransform();
+ const data=g.getImageData(0,0,w,h),d=data.data;
+ const pixels=scene.image.getContext('2d').getImageData(0,0,scene.w,scene.h).data;
+ const marked=mask.getContext('2d').getImageData(0,0,scene.w,scene.h).data;
+ let touches=false;
+ for(let i=3;i<marked.length;i+=4)if(marked[i]>127&&pixels[i]>40){touches=true;break}
+ if(!touches)throw Error('Выделение не касается объекта. Уточните маску.');
+ let amount=0;
+ for(let j=0;j<d.length;j+=4){
+  const value=d[j+3]>127?255:0;
+  if(value)amount++;d[j]=d[j+1]=d[j+2]=value;d[j+3]=255
+ }
+ if(amount<10)throw Error('Сначала выделите объект на фото.');
+ g.putImageData(data,0,0);return canvas
+}
+// Apply only the masked pixels. Keep the uploaded silhouette and the old
+// transparency, even when the editor returns a fully opaque JPEG.
+async function mergeRetouch(ctx,src){
+ const before=images.get(ctx.target.src),after=await decode(src);
+ const w=before.width,h=before.height;
+ if(Math.abs((after.width/after.height)/(w/h)-1)>.035)throw Error('Пропорции ответа изменились. Исходная сцена сохранена.');
+ const canvas=newCanvas(w,h),g=canvas.getContext('2d',{willReadFrequently:true});
+ g.drawImage(before,0,0);
+ const old=g.getImageData(0,0,w,h);
+ g.clearRect(0,0,w,h);g.drawImage(after,0,0,w,h);
+ const changed=g.getImageData(0,0,w,h).data;
+ const mask=ctx.mask.getContext('2d').getImageData(0,0,w,h).data;
+ for(let i=0;i<mask.length;i+=4)if(mask[i]>127&&old.data[i+3]){
+  old.data[i]=changed[i];old.data[i+1]=changed[i+1];old.data[i+2]=changed[i+2]
+ }
+ g.putImageData(old,0,0);
+ const result=canvas.toDataURL('image/png');await decode(result);
+ return result
+}
+function editPreview(ctx,src,originalBlob){
+ const panel=modal('Замена объекта'),view=el('img');
+ view.style.cssText='max-width:100%;max-height:48vh;display:block;margin:auto';view.alt='Изменённая фотография';view.src=src;
+ const compare=btn('Показать исходник',null,'outline full mt',()=>{
+  view.src=view.src===src?ctx.target.src:src;
+  compare.textContent=view.src===src?'Показать исходник':'Показать замену'
+ });
+ const apply=btn('Применить замену',null,'blue full mt',()=>{
+  const i=doc.layers.indexOf(ctx.target);
+  if(i<0||doc!==ctx.project)return;
+  remember();doc.layers[i]={...ctx.target,src};idx=i;mode='obj';
+  $('modal').close();refresh();notice('Объект заменён. Ctrl Z отменит замену.')
+ });
+ panel.append(view,compare,apply,btn('Скачать ответ Magnific','down','link full',()=>save(originalBlob,imageExtension(originalBlob))))
+}
+function layerPlacement(base,part){
+ const {w,h}=dims(base),u=(part.x-.5)*w*(base.flip?-1:1),v=(part.y-.5)*h,a=rad(base.angle);
+ return {x:base.x+(u*Math.cos(a)-v*Math.sin(a))/doc.w,y:base.y+(u*Math.sin(a)+v*Math.cos(a))/doc.h,
+  h:base.h*part.height,angle:((base.angle+(base.flip?-1:1)*part.rotation+540)%360)-180}
+}
+function designLink(panel,web){
+ if(!web)return;
+ const link=el('a','link','Открыть дизайн в Magnific');link.href=web;link.target='_blank';link.rel='noreferrer noopener';panel.append(link)
+}
+function asImageData(blob){
+ return new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=()=>no(Error('Не удалось прочитать файл.'));reader.readAsDataURL(blob)})
+}
+async function layerPreview(ctx,manifest,signal){
+ const items=manifest.parts,photos=[];
+ if(items.length>1){
+  for(let i=0;i<items.length;i++){
+   $('detail').textContent='Загружаем слой '+(i+1)+' из '+items.length;
+   let blob;
+   for(let poll=0;poll<12;poll++){
+    blob=await api('part',{id:ctx.id,index:i},signal);
+    if(!blob.pending)break;
+    await new Promise(ok=>setTimeout(ok,1800))
+   }
+   if(!(blob instanceof Blob))throw Error('Слои ещё не загрузились. Повторите проверку результата.');
+   const src=await asImageData(blob);await decode(src);photos.push(src)
+  }
+ }
+ signal.throwIfAborted();
+ const panel=modal('Слои Magnific');
+ if(photos.length<2){
+  panel.append(el('p','','Magnific не вернул отдельные изображения для Растра. Исходное фото сохранено.'));designLink(panel,manifest.web);return
+ }
+ const existing=ctx.project===doc&&doc.layers.includes(ctx.target)?ctx.target:null;
+ const base=existing||layer({h:Math.min(1,doc.w/doc.h*items[0].height/items[0].width),src:photos[0],x:.5,y:.5,keepColor:true,outline:0},true);
+ const made=items.map((item,i)=>({...base,...layerPlacement(base,item),src:photos[i],name:item.name||'Слой '+(i+1),cover:false,outline:0,prompt:''}));
+ panel.append(el('p','',existing?'Проверьте слои перед заменой фото. Фон Растра и графика останутся на месте.':'Исходный слой не выбран. Можно добавить результат отдельными слоями.'));
+ for(const l of made){
+  const row=el('div','row mt'),im=el('img');im.src=l.src;im.width=74;im.height=56;im.style.cssText='object-fit:contain;background:#ededf3;border-radius:6px';
+  row.append(im,el('span','name',l.name));panel.append(row)
+ }
+ panel.append(btn((existing?'Применить слои':'Добавить в проект')+' · '+made.length,null,'blue full mt',()=>{
+  const i=existing?doc.layers.indexOf(existing):doc.layers.length;
+  if(i<0||doc.layers.length+made.length-(existing?1:0)>24)return notice('Освободите место в списке слоёв.');
+  remember();doc.layers.splice(i,existing?1:0,...made);idx=i+made.length-1;editing=true;mode='obj';
+  $('modal').close();refresh();notice('Слои готовы. Отменить можно через Ctrl Z.')
+ }));designLink(panel,manifest.web)
+}
 $('sceneLoad').onclick=()=>{$('sceneFile').value='';$('sceneFile').click()};
 $('sceneFile').onchange=async e=>{
  const file=e.target.files[0];if(!file||job)return;
@@ -1748,7 +1972,7 @@ function keepSelectedParts(data,p,w,h,inside){
  }
  return count
 }
-async function findObject(scene,points,signal){
+async function findObject(scene,points,signal,click=null){
  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),a=Math.min(...xs),b=Math.min(...ys),c=Math.max(...xs),e=Math.max(...ys);
  if(c-a<7||e-b<7)throw Error('Обведите предмет целиком, с небольшим запасом.');
  const pad=Math.max(c-a,e-b)*.16;
@@ -1768,12 +1992,12 @@ async function findObject(scene,points,signal){
   for(let z=0;z<3;z++)rgb[3*j+z]=p[4*j+z]*alpha+161*(1-alpha);
   if(region[4*j+3]<128)continue;
   inside[j]=1;
-  const dist=(u-(box[0]+box[2])/2)**2+(v-(box[1]+box[3])/2)**2;
+  const dist=(u-(click?(click[0]-x)*w/W:(box[0]+box[2])/2))**2+(v-(click?(click[1]-y)*h/H:(box[1]+box[3])/2))**2;
   if(alpha>.5&&dist<nearest){point=[u,v];nearest=dist}
  }
  if(!point)throw Error('Внутри контура нет фотографии.');
  let data,local=false;
- try{data=await neuralMask({rgb,w,h,box,point,inside},signal)}
+ try{data=await neuralMask({rgb,w,h,box,point,inside,click:!!click},signal)}
  catch{signal.throwIfAborted();data=edgeMask(p,w,h,inside,point);local=true}
  const found=keepSelectedParts(data,p,w,h,inside);
  for(let j=0;j<n;j++)p[4*j+3]=data[j]?255:0;
@@ -1792,15 +2016,15 @@ function drawContours(g,strokes,open=[]){
  }
  g.globalCompositeOperation='source-over'
 }
-function separateLayer(old){
+function separateLayer(old,replacing=false,clicked=null){
  const photos=doc.layers.filter(l=>l.kind==='photo'&&!l.hidden&&images.has(l.src));
  if(!photos.length)return notice('Покажите фото в списке слоёв или добавьте его на холст.');
- const panel=modal('Лассо'),bar=el('div','cutBar'),foot=el('div','cutBar'),vp=el('div','cutView');
+ const panel=modal(replacing?'Заменить объект':'Лассо'),bar=el('div','cutBar'),foot=el('div','cutBar'),vp=el('div','cutView');
  const draw=newCanvas(1,1),g=draw.getContext('2d'),mask=newCanvas(1,1),mg=mask.getContext('2d',{willReadFrequently:true});
  const tip=el('small');tip.id='cutTip';
  draw.className='lasso';draw.setAttribute('aria-label','Выделение объекта лассо');
  const scope=el('select');scope.setAttribute('aria-label','Где выделять');
- if(photos.length>1)scope.add(new Option('Все видимые фото','all'));
+ if(photos.length>1&&!replacing)scope.add(new Option('Все видимые фото','all'));
  photos.forEach((l,i)=>scope.add(new Option((i+1)+' · '+l.name.slice(0,30),i)));
  if(photos.includes(old))scope.value=String(photos.indexOf(old));
  const lifetime=new AbortController();
@@ -1826,10 +2050,28 @@ function separateLayer(old){
   finally{locked=false;bar.inert=foot.inert=false}
  });
  ok.id='cutApply';
+ const entry=el('form','editEntry'),phrase=el('input');
+ phrase.placeholder='Чем заменить? Например, красной варежкой';phrase.maxLength=1100;
+ phrase.setAttribute('aria-label','Чем заменить объект');
+ const apply=el('button','blue',team.connected?'Заменить · '+coverPrices.retouch.price+' кр.':'Войти по коду НЭН');apply.type='submit';apply.id='retouchApply';
+ entry.append(phrase,apply,el('small','sub','Magnific получит фото и маску. Изменится только выделенная область. Можно сравнить с оригиналом и отменить.'));
+ entry.onsubmit=e=>{
+  e.preventDefault();if(locked||dragging||!scene.single)return;
+  if(!team.connected)return $('sign').click();
+  finish();if(!strokes.length)return;
+  const text=phrase.value.trim();
+  if(!text){tip.textContent='Опишите, что поставить на место объекта.';phrase.focus();return}
+  try{
+   drawContours(mg,strokes);
+   const area=rawMask(scene,mask);
+   $('modal').close();startEdit('retouch',scene.parts[0].l,text,area)
+  }catch(e){tip.textContent=e.message}
+ };
+ if(replacing){ok.className='outline';ok.textContent='Отделить бесплатно'}
  const zoomLabel=toolBtn('100%',()=>magnify(1));
  bar.append(scope,smart,free,poly,pan,el('div','gap'),add,sub);
  foot.append(back,forward,clear,el('div','gap'),toolBtn('−',()=>magnify(zoom/1.5)),zoomLabel,toolBtn('+',()=>magnify(zoom*1.5)),ok);
- vp.append(draw);panel.append(bar,vp,tip,foot);
+ vp.append(draw);panel.append(bar,vp,tip,foot,entry);
  function finish(){
   if(points.length>=3){strokes.push({points,subtract});redo=[]}
   points=[];paintMask()
@@ -1862,9 +2104,12 @@ function separateLayer(old){
   draw.style.cursor=tool==='pan'?'grab':'crosshair';
   back.disabled=clear.disabled=!(points.length||strokes.length);forward.disabled=!redo.length||points.length>0;
   ok.disabled=!(strokes.some(s=>!s.subtract)||(points.length>=3&&!subtract));
+  entry.hidden=!scene.single||(!replacing&&ok.disabled);
+  apply.disabled=ok.disabled;
   tip.textContent=tool==='smart'?(strokes.length?(strokes.at(-1).mask?(strokes.at(-1).local?'По границам · модель недоступна. ':'ИИ · объект выделен. '):'')+'Проверьте фиолетовую маску. «Вручную» добавляет или вычитает детали. Скрытые части фото не восстанавливаются.':'Обведите предмет или протяните рамку по диагонали. Модель загрузится один раз. Фото остаётся в браузере · 0 кр.'):tool==='pan'?'Перетаскивайте картинку. Колёсико меняет масштаб.':
    (tool==='poly'?'Ставьте точки по краю. Двойной щелчок или Enter замкнёт контур.':'Обведите предмет мышью или пальцем. Каждый новый контур добавляет область.')+
    ' Для уточнения выберите «Вычесть». Колёсико меняет масштаб.';
+  if(tool==='smart'&&!strokes.length)tip.textContent='Кликните по объекту или обведите его. Маску можно уточнить вручную. Выделение здесь бесплатно.';
   const pixel=scene.w/Math.max(1,draw.getBoundingClientRect().width);
   g.clearRect(0,0,scene.w,scene.h);g.drawImage(scene.image,0,0);
   drawContours(mg,strokes,[{points,subtract}]);
@@ -1899,6 +2144,7 @@ function separateLayer(old){
   if(tool==='free'){mark(e);finish()}
   if(tool==='smart'){
    mark(e);let path=points;points=[];
+   if(path.length===1)return pickPoint(path[0]);
    if(path.length<2){paintMask();return}
    const [x0,y0]=path[0],[x1,y1]=path.at(-1),dx=x1-x0,dy=y1-y0;
    if(Math.min(Math.abs(dx),Math.abs(dy))>=7&&path.every(([x,y])=>Math.abs((x-x0)*dy-(y-y0)*dx)<.12*Math.abs(dx*dy))){
@@ -1911,22 +2157,37 @@ function separateLayer(old){
     const result=await findObject(scene,path,lifetime.signal);
     if(lifetime.signal.aborted)return;
     strokes.push({...result,subtract});redo=[];paintMask()
+    if(replacing)phrase.focus()
    }catch(error){if(!lifetime.signal.aborted){paintMask();tip.textContent=error.message}}
    finally{locked=false;bar.inert=foot.inert=false}
   }
  };
+ async function pickPoint(at){
+  if(locked)return;
+  locked=true;bar.inert=foot.inert=true;apply.disabled=true;
+  tip.textContent='Ищу границы объекта… В первый раз это может занять до 40 секунд.';
+  try{
+   const path=[[0,0],[scene.w,0],[scene.w,scene.h],[0,scene.h]];
+   const result=await findObject(scene,path,lifetime.signal,at);
+   if(lifetime.signal.aborted)return;
+   strokes.push({...result,subtract});redo=[];paintMask();
+   if(replacing)phrase.focus()
+  }catch(e){if(!lifetime.signal.aborted){paintMask();tip.textContent=e.message}}
+  finally{locked=false;bar.inert=foot.inert=false}
+ }
  draw.onpointercancel=()=>{dragging=null;if(tool==='free'||tool==='smart')points=[];paintMask()};
  draw.ondblclick=()=>{if(tool==='poly')finish()};
  vp.addEventListener('wheel',e=>{if(locked||dragging)return;e.preventDefault();magnify(zoom*(e.deltaY<0?1.22:1/1.22),e)},{passive:false});
  const keys=e=>{
-  if(locked||!draw.isConnected)return;
+  if(locked||!draw.isConnected||e.target===phrase)return;
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();(e.shiftKey?forward:back).click()}
   else if(e.key==='Enter'&&tool==='poly'&&points.length>=3){e.preventDefault();finish()}
   else if(e.key==='Backspace'){e.preventDefault();back.click()}
  };
  $('modal').addEventListener('keydown',keys);
  $('modal').addEventListener('close',()=>{lifetime.abort();$('modal').removeEventListener('keydown',keys);if(draw.isConnected)panel.replaceChildren()},{once:true});
- init()
+ init();
+ if(clicked)pickPoint([(clicked[0]-scene.x0)*scene.scale,(clicked[1]-scene.y0)*scene.scale])
 }
 function planSheet(parts,text,idea){
  const n=parts.length,w=doc.w,h=doc.h,portrait=h>w;
@@ -2073,6 +2334,7 @@ async function openProject(file){
  for(let l of layers)if(l.kind==='photo')await decode(l.src);
  const next={w:p.w,h:p.h,mood:validTheme(p.mood),tone:Number.isInteger(p.tone)&&p.tone>=0&&p.tone<5?p.tone:-1,styled:!!p.styled,variant:numeric(p.variant,0,0,1000000),name:String(p.name||'Коллаж').slice(0,64),topic:String(p.topic||'').slice(0,1600),version:1,layers,bg:col(p.bg),step:numeric(p.step,7,3,20),rotation:numeric(p.rotation,45,0,90),amount:numeric(p.amount,35,0,80),grain:numeric(p.grain,10,0,30),shade:numeric(p.shade,12,0,35)};
  if(validLayout(next,p.layout))next.layout=p.layout;
+ if(typeof p.artBrief==='string')next.artBrief=p.artBrief.slice(0,1250);
  if(p.flow==='print'||p.flow==='ready'||p.flow==='invent'){
   next.flow='print';
   if(!p.mood)next.mood=validTheme(p.coverMood);
