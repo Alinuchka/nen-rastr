@@ -785,3 +785,90 @@ test('Reframe a low prop behind a leaning figure only when downward attention is
  const other=arrangeScene([],boxes,'Ребёнок спешит на прогулку',null,false);
  assert.ok(!other.photos[1].flip);assert.ok(other.photos[1].x>other.photos[0].x);
 });
+
+test('A flat opaque field clears from outside, and never sweeps interior whites or a uniform subject',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function clearField('),script.indexOf('async function croppedFrame(')),env);
+ const data=new Uint8ClampedArray(16*16*4).fill(255);
+ assert.equal(env.clearField(data,16,16),0);
+ for(let y=3;y<=12;y++)for(let x=3;x<=12;x++){
+  if(y===3||y===12||x===3||x===12)data.set([10,30,70,255],(y*16+x)*4)
+ }
+ assert.equal(env.clearField(data,16,16),156);
+ assert.equal(data[3],0);
+ assert.equal(data[(5*16+5)*4+3],255);
+ assert.deepEqual({...env.frameBounds(data,16,16)},{x0:3,x1:12,y0:3,y1:12,empty:156});
+ assert.equal(env.clearField(data,16,16,15,5*16+5),64);
+ assert.equal(data[(3*16+4)*4+3],255)
+});
+test('Busy borders need manual input. Selecting one patch does not touch the next row or a detached part',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function clearField('),script.indexOf('async function croppedFrame(')),env);
+ const data=new Uint8ClampedArray(12*12*4);
+ for(let i=0;i<144;i++)data.set([i%2*180,Math.floor(i/12)%2*90,80,255],4*i);
+ data.set([255,30,20,255,255,30,20,255],4*11);
+ assert.equal(env.clearField(data,12,12),0);
+ assert.equal(env.clearField(data,12,12,8,11),1);
+ assert.equal(data[12*4+3],255)
+});
+test('The same request path adds a single cutout or a whole action and preserves all previous edits through undo and recovery',async()=>{
+ const {app,calls,$,panels}=editor();
+ const old={kind:'motif',decoration:true,name:'Точки',motif:'dots',x:.5,y:.5,w:1,h:1,angle:0,color:'#123456'};
+ const doc={w:1200,h:630,flow:'print',topic:'',bg:'#ffaec6',grain:15,screen:false,amount:30,layers:[old]};
+ Object.assign(app,{doc,idx:0,editing:false,mode:'page',undo:[],redo:[],proof:null,
+  cost:()=>{},loadControls:()=>{},layer:o=>({...o,angle:0,kind:'photo'}),
+  dims:l=>({w:l.h*630,h:l.h*630}),rad:a=>a*Math.PI/180,col:c=>c,
+  clamp:(v,a,b)=>Math.max(a,Math.min(v,b)),editingBrief:()=>false,showBrief:()=>{},
+  generatedCutout:async()=>({im:{width:350,height:350},src:'png'}),
+  coverPayload:text=>({text,flow:'print',mood:'minimal',aspect:'16:9'})});
+ $('story').classList={add(){}};$('topic').setAttribute=()=>{};
+ app.state.collageFlows=true;
+ runInNewContext(script.slice(script.indexOf('function snapshot()'),script.indexOf('function notice('))+
+   script.slice(script.indexOf('function sceneLayout('),script.indexOf('function placeScene(')),app);
+ for(const text of ['книжка','две большие цифры тройки грызут дневник']){
+  $('topic').value=doc.topic=text;
+  await Promise.all([app.go('scene'),app.go('scene')]);
+  assert.deepEqual(panels,[]);
+  assert.equal(doc.layers.at(-1).name,text);assert.equal(doc.topic,'');
+  if(doc.layers.length===2)Object.assign(doc.layers[1],{x:.22,y:.7,h:.41,angle:17});
+ }
+ assert.equal(doc.layers.length,3);assert.equal(doc.layers[0],old);
+ assert.equal(doc.bg,'#ffaec6');assert.equal(doc.screen,false);assert.equal(doc.amount,30);assert.equal(doc.grain,15);
+ assert.ok(Math.hypot(doc.layers[2].x-.22,doc.layers[2].y-.7)>.27);assert.equal(doc.layers[1].angle,17);assert.equal(doc.layers[1].x,.22);
+ assert.equal(app.idx,2);assert.equal(app.mode,'obj');
+ assert.deepEqual(calls.map(r=>r.action),['generate','result','generate','result']);
+ assert.deepEqual(calls.filter(r=>r.action==='generate').map(r=>[r.flow,r.price]),[['print',40],['print',40]]);
+ app.restore(app.undo,app.redo);assert.equal(app.doc.layers.length,2);
+ assert.equal(app.doc.topic,'две большие цифры тройки грызут дневник');
+ app.restore(app.redo,app.undo);assert.equal(app.doc.layers.length,3);
+ app.doc.topic=$('topic').value='следующий запрос';
+ await app.openPrint('png','','minimal','',false);
+ assert.equal(app.doc.layers.length,4);assert.equal(app.doc.topic,'следующий запрос');
+ assert.equal(calls.length,4)
+});
+test('The layer limit stops the new creation before signalled generation or a charge',async()=>{
+ const {app,calls,messages}=editor();app.state.collageFlows=true;app.doc.layers=Array(24).fill({});
+ await app.go('scene');assert.deepEqual(calls,[]);assert.match(messages.at(-1),/24/)
+});
+test('Transparent export draws all user layers in order, without the backdrop or hidden layers',()=>{
+ const painted=new Map(),output=[],doc={w:700,h:700,layers:[{name:'dots',decoration:true},{name:'book'},{name:'rain',hidden:true},{name:'circle'}]};
+ for(const l of doc.layers)painted.set(l,{c:{name:l.name,width:10,height:20}});
+ const env={doc,painted};
+ runInNewContext(script.slice(script.indexOf('function drawLayers('),script.indexOf('function redraw(')),env);
+ env.drawLayers({drawImage:c=>output.push(c.name)},true);assert.deepEqual(output,['book','circle']);
+ output.length=0;env.drawLayers({drawImage:c=>output.push(c.name)},false);assert.deepEqual(output,['dots','book','circle'])
+});
+test('An isolated noun produces one transparent 2K asset under the same direction rules as a scene',async t=>{
+ const {api,login,a,job,env,stats}=setup(t),key=await login(a);
+ const item={...job(),text:'книжка',flow:'print',aspect:'1:1',mood:'minimal'};
+ const scene='Одна небольшая книжка с тёмным корешком показана в три четверти. Видны фактура переплёта и светлый срез страниц.';
+ env.AI.run=async(model,args)=>{
+  assert.match(args.messages[0].content,/Не придумывай сюжет/);
+  assert.equal(JSON.parse(args.messages[1].content).brief,item.text);
+  return {response:{scene}}
+ };
+ assert.equal((await api('generate',item,key)).status,202);
+ assert.equal(stats.paid,1);assert.equal(stats.payload.count,1);assert.equal(stats.payload.transparent_background,true);
+ assert.ok(stats.payload.prompt.startsWith(scene));
+ assert.match(stats.payload.prompt,/шахматной сетки/)
+});
