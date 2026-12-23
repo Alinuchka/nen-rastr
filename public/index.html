@@ -172,7 +172,10 @@ main{height:calc(100dvh - 56px);grid-template-columns:clamp(258px,21vw,322px) mi
 .extra{margin-top:12px;font-size:13px;color:#4f4e62}
 .extra summary{cursor:pointer;font-weight:550}
 .extra .photoOps button{white-space:normal;margin:0}
-#right .swatches{gap:6px}
+#right .swatches{gap:5px}
+#right #bg .swatches{display:grid;grid-template-columns:repeat(9,1fr)}
+#bg .swatches>*{max-width:100%;height:auto;min-height:0;aspect-ratio:1}
+#bg .custom input{position:absolute;inset:0;margin:0}
 .swatches button,.custom{width:21px;height:21px;min-height:21px}
 #empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:5px;text-align:center;overflow:hidden}
 #empty strong{font-size:15px;letter-spacing:-.2px;font-weight:600}
@@ -907,6 +910,10 @@ function coverControls(){
  $('flowHint').textContent='Новый слой · '+price;
  $('cost').textContent=team.connected?'Осталось '+(team.estimated?'≈ ':'')+number(team.remaining)+' из '+number(team.limit)+' кр.':'Один слой · 40 кр.';
  $('sign').hidden=!team.connected;
+ if(team.offline){
+  setText($('generate'),'Подготовить промпт');
+  $('cost').textContent='Локальная копия · генерация на сайте Magnific'
+ }
 }
 // Use the very same shapes in the prompt, the on-canvas result and the file.
 // Send geometry only. User photos, filenames and layer names stay local.
@@ -1053,7 +1060,7 @@ async function api(action,data={},signal){
  return result
 }
 async function checkTeam(){
- if(location.protocol==='file:'||location.hostname.endsWith('.github.io'))return;
+ if(location.protocol==='file:'||location.hostname.endsWith('.github.io')){team.offline=true;cost();return}
  try{team=await api('status');cost()}catch{}
 }
 $('sign').onclick=async()=>{
@@ -1592,15 +1599,17 @@ async function layerPreview(ctx,manifest,signal){
 $('sceneLoad').onclick=()=>upload(true);
 function manual(action,text){
  const scene=action==='scene',count=scene?+$('count').value:1;
- const req=imageRequest({text,quality:$('quality').value,count,aspect:sceneAspect(),direct:$('ownScene').checked,idea:scene?currentIdea():undefined});
- const n=modal(scene?'Запрос для Magnific':'Новая вырезка');
+ const params=scene?coverPayload(text):null;
+ const req=scene?{prompt:(editingBrief()?doc.artBrief:text)+'\n\n'+printStyle(params.mood,params.layout),aspect_ratio:params.aspect,resolution:'2k'}:
+  imageRequest({text,quality:$('quality').value,count,aspect:sceneAspect(),direct:$('ownScene').checked});
+ const n=modal(scene?'Промпт слоя':'Новая вырезка');
  const field=el('textarea');field.readOnly=true;field.rows=5;field.value=req.prompt;field.setAttribute('aria-label','Промпт');
  const copy=btn('Скопировать промпт','copy','blue full',async()=>{
   field.focus();field.select();
   try{await navigator.clipboard.writeText(field.value);copy.textContent='Скопировано'}catch{copy.textContent=document.execCommand('copy')?'Скопировано':'Нажмите Ctrl+C'}
  });
  const url=el('a','apiLink','Открыть Magnific');url.target='_blank';url.rel='noopener noreferrer';url.href='https://www.magnific.com/ai/image-generator';
- n.append(el('p','','Скопируйте запрос и вставьте в Magnific. Выберите Seedream 5.5, один результат, прозрачный фон, '+req.aspect_ratio+' и размер '+req.resolution.toUpperCase()+'. Сверьте стоимость перед запуском.'),field,copy,url,el('small','sub',scene?'Загрузите сюда PNG с прозрачным фоном. Растр сохранит положение объектов и добавит оформление.':'Скачайте прозрачный PNG. При замене остальные слои сохранятся.'));
+ n.append(el('p','','Скопируйте запрос и вставьте в Magnific. Выберите Seedream 5.5, один результат, прозрачный фон, '+req.aspect_ratio+' и размер '+req.resolution.toUpperCase()+'. Сверьте стоимость перед запуском.'),field,copy,url,el('small','sub','Загрузите результат в PNG с прозрачным фоном.'));
  n.append(btn(scene?'Загрузить фото':'Загрузить вырезку','upload','outline full',()=>{
   $('modal').close();upload(scene||action==='add')
  }))
@@ -2072,10 +2081,13 @@ async function composeScene(src,count,text,idea){
  if(boxes.length<count)notice('Часть фигур соприкасается. Нажмите «Лассо» и обведите нужный объект.');
  else notice('Сцена готова. Фигуры и оформление можно двигать отдельно.')
 }
+function styleSubject(){
+ return doc.topic.trim()||doc.layers.find(l=>!l.hidden&&l.kind==='photo'&&l.request)?.request||''
+}
 function lookPlan(variant,choice=doc.mood,tone=doc.tone){
  const photos=doc.layers.filter(l=>l.kind==='photo'&&!l.hidden);
- const subject=photos[1]||photos[0]||{x:.68,y:.5};
- return artDirection(doc.topic,variant,subject,doc.w,doc.h,choice,tone)
+ const subject=photos[0]||{x:.68,y:.5};
+ return artDirection(styleSubject(),variant,subject,doc.w,doc.h,choice,tone)
 }
 function stylePicker(){
  const section=document.querySelector('.styles');
@@ -2093,7 +2105,7 @@ function stylePicker(){
  }
  mood.value=validTheme(doc.mood);
  if(section?.hidden)return;
- mood.options[0].textContent='Авто · '+themeNames[sceneTheme(doc.topic)];
+ mood.options[0].textContent='Авто · '+themeNames[sceneTheme(styleSubject())];
  options.replaceChildren();paints.replaceChildren();
  const variant=(doc.variant||0)%schemeCount;
  const plan=lookPlan(variant);
@@ -2104,7 +2116,7 @@ function stylePicker(){
   const c=newCanvas(186,120),g=c.getContext('2d');
   g.fillStyle=p.bg;g.fillRect(0,0,c.width,c.height);
   // Preview the actual graphic layers with the same isotropic renderer as the canvas.
-  const mini=artDirection(doc.topic,i,{x:.61,y:.48},186,120,doc.mood,doc.tone);
+  const mini=artDirection(styleSubject(),i,{x:.61,y:.48},186,120,doc.mood,doc.tone);
   for(const l of mini.shapes){
    const w=l.w*c.width,h=l.h*c.height;
    g.save();g.translate(l.x*c.width,l.y*c.height);g.rotate(rad(l.angle));g.translate(-w/2,-h/2);shape(g,l,w,h);g.restore()
@@ -2646,7 +2658,7 @@ function swap(i,src,description,name){
 async function generate(action,text){
  if(job)return;text=text.trim();
  if(action==='scene'&&team.connected&&team.collageFlows&&doc.layers.length>=24)return notice('Максимум 24 слоя. Освободи место перед генерацией.');
- if(action==='scene'&&team.collageFlows&&!team.connected)return $('sign').click();
+ if(action==='scene'&&team.collageFlows&&!team.connected&&!team.offline)return $('sign').click();
  if(!text)return notice(action==='scene'?(team.collageFlows?'Опиши, что добавить на холст':'Напишите тему статьи'):'Опишите новый объект');
  if(team.connected){if(action==='add'&&doc.layers.length>=24)return notice('Максимум 24 слоя');return startTeam(action,text)}
  return manual(action,text);
@@ -2690,7 +2702,7 @@ $('upload').onchange=e=>importPhoto(e.target.files[0],handler);
 $('zone').ondragover=e=>e.preventDefault();
 $('zone').ondrop=e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f?.name.endsWith('.json'))openProject(f);else importPhoto(f,'add')};
 function save(blob,ext){
- const a=el('a'),url=URL.createObjectURL(blob);a.href=url;a.download=(doc.name.replace(/[^а-яёa-z0-9 _-]/gi,'').trim()||'Растр')+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),12000)
+ const a=el('a'),url=URL.createObjectURL(blob);a.href=url;a.download=(doc.name.replace(/[^а-яёa-z0-9 _-]/gi,'').trim()||'Растр')+ext;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
 $('save').onclick=()=>save(new Blob([JSON.stringify(doc)],{type:'application/json'}),'.rastr.json');
 $('alphaPNG').onchange=()=>setText($('export'),$('alphaPNG').checked?'PNG без фона':'Скачать PNG');
@@ -2700,7 +2712,10 @@ $('export').onclick=()=>{
   if(!doc.layers.some(l=>!l.hidden&&!l.decoration))return notice('Для прозрачного PNG нужен хотя бы один видимый слой.');
   out=newCanvas(doc.w,doc.h);drawLayers(out.getContext('2d'),true)
  }else paint();
- out.toBlob(b=>b?save(b,'.png'):notice('Ошибка экспорта'),'image/png')
+ out.toBlob(b=>{
+  if(!b)return notice('Ошибка экспорта');
+  save(b,'.png')
+ },'image/png')
 };
 $('open').onclick=()=>{$('project').value='';$('project').click()};
 $('project').onchange=e=>openProject(e.target.files[0]);
@@ -2771,11 +2786,15 @@ function enableDrafts(){
  }
 }
 
+// Old built-in examples predate decoration flags. Never infer them in user files.
+function exampleProject(scene){
+ return {...scene,topic:'',layers:scene.layers.map(l=>({...l,decoration:l.kind!=='photo'}))}
+}
 $('open').onclick=()=>{
  const body=modal('Открыть проект');
  body.append(btn('Открыть файл .rastr.json','folder','outline full',()=>{$('modal').close();$('project').value='';$('project').click()}));
  body.append(el('h3','mt','Примеры со слоями'));
- for(const scene of scenes)body.append(btn(scene.name+' · '+scene.w+' × '+scene.h,null,'replace full',()=>{$('modal').close();openProject(new Blob([JSON.stringify(scene)]))}))
+ for(const scene of scenes)body.append(btn(scene.name+' · '+scene.w+' × '+scene.h,null,'replace full',()=>{$('modal').close();openProject(new Blob([JSON.stringify(exampleProject(scene))]))}))
 };
 boot().catch(e=>notice(e.message))
 </script>

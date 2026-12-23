@@ -872,3 +872,11 @@ test('An isolated noun produces one transparent 2K asset under the same directio
  assert.ok(stats.payload.prompt.startsWith(scene));
  assert.match(stats.payload.prompt,/шахматной сетки/)
 });
+test('Stock examples replace their old graphics on restyle, without ever reclassifying user shapes',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function exampleProject'),script.indexOf("$('open').onclick=",script.indexOf('function exampleProject'))),env);
+ const project={topic:'old',layers:[{name:'sun',kind:'polygon'},{name:'clock',kind:'photo'}]};
+ const ready=env.exampleProject(project);
+ assert.equal(ready.topic,'');assert.equal(ready.layers[0].decoration,true);assert.equal(ready.layers[1].decoration,false);
+ assert.equal(project.layers[0].decoration,undefined)
+});
