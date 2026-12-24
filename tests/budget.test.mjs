@@ -5,26 +5,22 @@ import {DatabaseSync} from 'node:sqlite';
 import worker,{TeamBudget,period} from '../worker.mjs';
 import {readFileSync} from 'node:fs';
 import {Script,runInNewContext} from 'node:vm';
-import {improvePrompt,improvePath,promptPrice} from '../director.mjs';
-import {imageRequest,printRequest} from '../request.mjs';
-import {parseIdeas} from '../ideas.mjs';
+import {printRequest} from '../request.mjs';
 import {coverResult} from '../flows.mjs';
 import {uploadPNG} from '../editing.mjs';
 
 const origin='https://test.invalid';
-const draft={text:'Семейный завтрак',count:3,quality:'low'};
+const draft={text:'Семейный завтрак',flow:'print'};
 const makeCode=()=>'nen_'+crypto.randomUUID();
-const expanded='Ребёнок тянется через стол и делится тостом с мамой за завтраком. Их пальцы касаются в центре кадра.';
 function setup(t){
  const db=new DatabaseSync(':memory:');
  const storage={sql:{exec:(sql,...args)=>db.prepare(sql).all(...args)}};
  const a=makeCode(),b=makeCode(),env={TEAM_CODES:a+','+b,MAGNIFIC_API_KEY:crypto.randomUUID()};
- env.AI={run:async()=>({response:JSON.stringify({scene:expanded})})};
  const state=new TeamBudget({storage},env);
  env.BUDGET={get:()=>state,idFromName:n=>n};
  const api=async(action,body={},cookie='',site=origin)=>worker.fetch(new Request(origin+'/api/'+action,{method:'POST',headers:{Origin:site,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
  const login=async(code)=>(await api('login',{code})).headers.get('set-cookie').split(';')[0];
- const stats={paid:0,improvements:[],improved:expanded,price:25,certainty:'exact',status:202};
+ const stats={paid:0,price:25,certainty:'exact',status:202};
  const saved=globalThis.fetch;
  globalThis.fetch=async (url,options)=>{
   if(String(url).startsWith('https://img.freepik.com/')){
@@ -32,15 +28,6 @@ function setup(t){
    return new Response(new Uint8Array([0,1]),{headers:{'content-type':'image/png'}});
   }
   assert.equal(options.headers['x-magnific-api-key'],env.MAGNIFIC_API_KEY);
-  if(url==='https://api.magnific.com/v2/credit-prices'){
-   stats.prices=(stats.prices||0)+1;
-   return Response.json({data:stats.catalog||{endpoints:[{path:'/v2/images/generate/seedream-5-5',credits:40}]}})
-  }
-  if(url==='https://api.magnific.com/v1/ai/improve-prompt'){
-   assert.equal(options.method,'POST');stats.improvements.push(JSON.parse(options.body));
-   if(stats.reject)return new Response('no',{status:stats.reject});
-   return Response.json({data:{task_id:'task_1',status:'COMPLETED',generated:[stats.improved]}})
-  }
   assert.match(url,/^https:\/\/api\.magnific\.com\/v2\//);
   if(url.endsWith('/download'))return Response.json({data:{url:'https://img.freepik.com/sheet.png'}});
   if(url.includes('/creations/'))return Response.json({data:{status:'completed'}});
@@ -56,36 +43,14 @@ function setup(t){
  t.after(()=>{globalThis.fetch=saved;db.close()});
  return {api,login,a,b,env,stats,state,job:()=>({...draft,id:crypto.randomUUID(),price:stats.price,month:period()})}
 }
-test('One transparent 2K layer, no canvas data or hidden instructions',()=>{
- const text='Девочка держит бороду Деда Мороза';
- for(const aspect of ['16:9','4:3','4:5','1:1','9:16']){
-  const input={text,aspect,mood:'holiday',layout:{items:[{kind:'yarn'}]},url:'ignored',count:9};
-  assert.deepEqual(printRequest(input),{prompt:text,transparent_background:true,count:1,resolution:'2k',aspect_ratio:aspect});
-  assert.equal(printRequest(input,'Точный текст').prompt,'Точный текст')
- }
- for(const overrides of [{aspect:'3:4'},{text:' '},{text:2},{text:'я'.repeat(2501)}])
-  assert.throws(()=>printRequest({text,aspect:'4:5',...overrides}));
- for(const invalid of ['',null,'\0',{},'я'.repeat(10001)])
-  assert.throws(()=>printRequest({text,aspect:'1:1'},invalid));
-});
-async function lock(api,item,key){
- const r=await api('brief',item,key);
- assert.equal(r.status,200);
- const data=await r.json();
- assert.equal(data.seedPrompt,data.artBrief);
- item.prepared=data.artBrief;
- return data.artBrief
-}
 test('Print checks price, submits once and remembers the private result without sharing a theme',async t=>{
  const {api,login,a,b,state,stats,job}=setup(t),key=await login(a),other=await login(b);
  stats.price=40;
  const item={...job(),flow:'print',aspect:'16:9',mood:'holiday'};
  assert.equal((await (await api('quote',item,key)).json()).price,40);
  assert.equal(stats.paid,0);
- await lock(api,item,key);
  assert.equal((await api('generate',item,key)).status,202);
- assert.deepEqual(stats.payload,printRequest(item,expanded));
- assert.ok(stats.payload.prompt.includes(expanded));
+ assert.deepEqual(stats.payload,printRequest(item));
  assert.equal((await api('generate',item,key)).status,409);
  assert.equal((await api('result',item,other)).status,404);
  assert.equal((await api('result',item,key)).headers.get('content-type'),'image/png');
@@ -99,7 +64,6 @@ test('Stale Muse clients, changed prices and insufficient funds never start a pr
  stats.price=40;
  const item={...job(),aspect:'4:5',flow:'print',mood:'warm'};
  for(const flow of ['invent','ready','custom'])assert.equal((await api('generate',{...item,flow},key)).status,409);
- await lock(api,item,key);
  stats.price=41;
  assert.equal((await (await api('generate',item,key)).json()).price,41);
  stats.price=40;stats.certainty='variable';
@@ -148,40 +112,6 @@ test('Smart mask keeps protrusions and drops neighbours beyond the lasso, even a
  rgba[4*10+3]=0;
  assert.equal(env.keepSelectedParts(mask,rgba,6,4,inside),8);
  assert.deepEqual([...mask.keys()].filter(j=>mask[j]),[1,2,6,7,8,9,14,20]);
-});
-test('Removing residual white matte keeps tiny highlights and opaque images',()=>{
- const env={};
- runInNewContext(script.slice(script.indexOf('function cleanMatte'),script.indexOf('async function openPrint')),env);
- const data=new Uint8ClampedArray(100*100*4).fill(255);
- assert.equal(env.cleanMatte(data,100,100),0);
- data.fill(0);data.fill(255,0,500);data.fill(255,4000,4008);
- assert.equal(env.cleanMatte(data,100,100),125);
- assert.equal(data[3],0);assert.equal(data[4003],255);
-});
-
-test('Preview binds the exact result to a person, source and format, independent of theme',async t=>{
- const {api,a,b,login,job,stats}=setup(t),key=await login(a),other=await login(b);
- const item={...job(),flow:'print',aspect:'16:9',mood:'warm'};
- assert.equal((await api('generate',item,key)).status,409);
- const prepared=await lock(api,item,key);
- assert.equal(prepared,expanded);assert.equal(stats.paid,0);
- for(const [member,update] of [[other,{}],[key,{text:'Другая сцена'}],[key,{aspect:'1:1'}],[key,{prepared:'raw'}]])
-  assert.equal((await api('generate',{...item,...update},member)).status,409);
- assert.equal((await api('generate',{...item,mood:'quiet'},key)).status,202);
- assert.equal(stats.paid,1);assert.equal(stats.improvements.length,1);
- assert.equal(stats.payload.prompt,prepared)
-});
-test('Enhancer quota errors stop before Seedream and do not silently retry or rewrite',async t=>{
- const {api,login,a,stats,job,state}=setup(t),key=await login(a);
- const item={...job(),text:'Красная варежка',aspect:'4:5',flow:'print'};
- stats.reject=429;
- assert.equal((await api('brief',item,key)).status,503);
- assert.equal(stats.improvements.length,1);assert.equal(stats.paid,0);assert.equal(state.balance().remaining,5000);
- stats.reject=null;
- await lock(api,item,key);
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal((await api('generate',item,key)).status,409);
- assert.equal(stats.improvements.length,2);assert.equal(stats.paid,1)
 });
 function mockEdit(t){
  const app=setup(t),{env}=app;
@@ -399,7 +329,7 @@ test('An external or non-HTTPS file or redirect is not followed; oversized files
 });
 test('Changed prices, unpriced jobs, wrong month and invalid parameters do not spend',async t=>{
  const {api,login,a,stats,job}=setup(t),key=await login(a);
- for(const body of [{...job(),price:1},{...job(),count:8},{...job(),month:'2001-02'},{...job(),quality:'ultra'}])
+ for(const body of [{...job(),price:1},{...job(),text:' '},{...job(),month:'2001-02'},{...job(),text:'a'.repeat(2501)}])
   assert.ok((await api('generate',body,key)).status>=400);
  stats.certainty='variable';
  assert.equal((await api('generate',job(),key)).status,409);assert.equal(stats.paid,0)
@@ -466,37 +396,6 @@ test('Budget renews at midnight in Moscow',t=>{
  assert.equal(state.balance().remaining,5000)
 });
 
-const idea={scene:'Вместо звонка ребёнок изо всех сил дует в трубу.',objects:['Малыш дует в трубу вправо','Взрослый прячется под подушкой']};
-test('Idea previews are private, rate limited and never call Magnific',async t=>{
- const {api,login,a,env,stats,state}=setup(t),key=await login(a);
- let calls=0;
- env.AI={run:async(model,args)=>{
-  calls++;
-  assert.ok(!JSON.stringify(args).includes(a)&&!JSON.stringify(args).includes(env.MAGNIFIC_API_KEY));
-  assert.deepEqual(JSON.parse(args.messages[1].content),{topic:draft.text});
-  return {choices:[{message:{content:JSON.stringify({ideas:[idea,idea]})}}]}
- }};
- const topic={...draft,count:2};
- assert.equal((await api('ideas',topic)).status,401);
- assert.equal((await api('ideas',{...topic,count:1},key)).status,400);
- assert.deepEqual(await (await api('ideas',topic,key)).json(),{ideas:[idea]});
- assert.equal((await api('ideas',topic,key)).status,429);
- assert.equal(calls,1);assert.equal(stats.payload,undefined);assert.equal(state.balance().remaining,5000);
-});
-test('Respect the chosen cutouts and keep billable parameters fixed',async t=>{
- const {api,login,a,stats,job}=setup(t),key=await login(a);
- const item={...job(),count:2,idea:{...idea,count:50,quality:'medium'}};
- assert.equal((await api('generate',{...item,count:3},key)).status,400);
- assert.equal((await api('generate',{...item,idea:{...idea,objects:[{},'a']}},key)).status,400);
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal(stats.paid,1);
- assert.equal(stats.payload.resolution,'1.5k');assert.equal(stats.payload.aspect_ratio,'16:9');
- for(const part of [idea.scene,...idea.objects])assert.ok(stats.payload.prompt.includes(part));
- assert.ok(!stats.payload.prompt.includes(item.text));
- assert.ok(imageRequest({...item,count:1}).prompt.includes(item.text));
- assert.throws(()=>parseIdeas({ideas:[idea]},3));
- assert.deepEqual(parseIdeas({response:JSON.stringify({ideas:[idea]})},2),[idea]);
-});
 test('A price change returns a new label without starting a job',async t=>{
  const {api,login,a,stats,job}=setup(t),key=await login(a),item=job();
  stats.price=31;
@@ -540,40 +439,6 @@ test('A small thin cutout without an opaque core still has a visible outline',()
  assert.ok(a[29*w+45]>.5);
  assert.equal(a[15*w+45],0)
 });
-test('Improve Prompt sends only the original Russian request, then polls the same v1 task',async()=>{
- const text='Две большие цифры тройки грызут дневник',calls=[];
- const out='Две крупные цифры «3» зубами рвут обложку школьного дневника.';
- const responses=[{task_id:'first',status:'CREATED',generated:[]},503,{task_id:'first',status:'IN_PROGRESS'},{task_id:'first',status:'COMPLETED',generated:[out]}];
- const result=await improvePrompt(async(path,body)=>{
-  calls.push({path,body});
-  const data=responses.shift();
-  return data===503?new Response('',{status:503}):Response.json({data})
- },text,async()=>{});
- assert.equal(result,out);
- assert.deepEqual(calls[0],{path:'/v1/ai/improve-prompt',body:{prompt:text,type:'image',language:'ru'}});
- assert.equal(calls.length,4);
- for(const r of calls.slice(1))assert.deepEqual(r,{path:improvePath+'/first',body:undefined})
-});
-test('Empty, suspicious, failed, or unrelated tasks never become image prompts',async()=>{
- for(const final of [{status:'FAILED'},{task_id:'wrong'},{generated:[]},{generated:['https://example.org/x']},{generated:null},{status:'CREATED'}]){
-  let posts=0;
-  await assert.rejects(()=>improvePrompt(async(path,body)=>{
-   if(body)posts++;
-   return Response.json({data:body?{task_id:'a',status:'CREATED'}:{task_id:'a',status:'COMPLETED',generated:['test'],...final}})
-  },'книга',async()=>{}));
-  assert.equal(posts,1)
- }
-});
-test('The exact edited prompt replaces the whole returned description without another improvement',async t=>{
- const {api,login,a,job,stats}=setup(t),key=await login(a);
- const item={...job(),text:'две тройки грызут дневник',flow:'print',aspect:'16:9',mood:'school',layout:{items:[{kind:'клубок'}]}};
- await lock(api,item,key);
- const edited='Цифры «3» с зубами грызут обложку.\n\nБез людей.  '+('я'.repeat(8100));
- await lock(api,Object.assign(item,{edited}),key);
- delete item.edited;
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal(stats.payload.prompt,edited);assert.equal(stats.improvements.length,1);assert.equal(stats.paid,1)
-});
 test('Placement respects alpha, keeps decorations, and never stretches the subject',()=>{
  const env={col:x=>x,clamp:(v,a,b)=>Math.max(a,Math.min(v,b))};
  runInNewContext(script.slice(script.indexOf('function printPlan('),script.indexOf('function coverPayload(')),env);
@@ -606,104 +471,32 @@ test('A source touching the left edge does not pin the subject on top of a left-
 test('Editor compiles and its standalone prompt matches the server',()=>{
  new Script(script);
  assert.ok(script.includes(printRequest.toString()));
- assert.ok(script.includes(imageRequest.toString()));
  assert.doesNotMatch(script,/Стоимость генерации|Перед запуском покажем цену|askTeam|api\('quote'/);
 });
 function editor(){
  const nodes={},$=id=>nodes[id]??={lastChild:{},replaceChildren(){},focus(){},setSelectionRange(){},classList:{add(){}},setAttribute(){}};
- $('quality').value='low';$('count').value='2';$('topic').value='Ранние подъёмы';
+ $('topic').value='Ранние подъёмы';
  const calls=[],panels=[],messages=[],runs=[];
  const state={connected:true,enabled:true,month:period(),remaining:5000,limit:5000};
  const app={$,crypto,AbortController,DOMException,Blob,state,doc:{layers:[]},job:null,scheduleDraft(){},
   el:()=>({}),active:()=>null,document:{querySelectorAll:()=>[]},btn:()=>({}),
   notice:msg=>messages.push(msg),modal:title=>{panels.push(title);return {append(){}}},
   FileReader:class{readAsDataURL(){this.result='image';this.onload()}},
-  sceneAspect:()=> '16:9',composeScene:(...args)=>runs.push(args),trim:async()=>'',layer:()=>({}),limitSize(){},insert(){},
   remember(){},swap(){},refresh(){},
   fetch:async(url,{body,signal})=>{
    const action=url.slice(5);calls.push({action,...JSON.parse(body)});
-   if(action==='ideas')return app.planner(signal);
-   const req=JSON.parse(body);
-   if(action==='brief'){
-    const prepared=req.edited??('Готовый текст — '+req.text);
-    return app.brief?app.brief(req,signal):Response.json({artBrief:prepared,seedPrompt:prepared})
-   }
-   if(action==='generate')return Response.json({...state,artBrief:req.prepared,seedPrompt:req.prepared},{status:202});
+   if(action==='generate')return Response.json(state,{status:202});
    if(action==='result')return new Response('png',{headers:{'content-type':'image/png'}});
    throw Error(action);
-  },planner:()=>Response.json({ideas:[idea,{...idea,scene:'Второй образ'}]})
+  }
  };
  const part=(from,to)=>script.slice(script.indexOf(from),script.indexOf(to,script.indexOf(from)+1));
- runInNewContext(part('let proof=', 'async function checkTeam')+
+ runInNewContext(part('let team=', 'async function checkTeam')+
   'async function checkTeam(){}\n'+part('function startTeam','async function previewRecovered')+
   part('async function generate(', 'function applyPlan(')+
-  "team=state;cost();this.change=cost;this.go=action=>generate(action,$('topic').value);",app);
+  "team=state;cost();this.change=cost;this.go=action=>generate($('topic').value);",app);
  return {app,calls,$,panels,messages,runs}
 }
-test('One click plans and creates once, even on a double click. Rechecking does not pay again',async()=>{
- const {app,calls,$,panels,runs}=editor();
- assert.match($('generate').lastChild.textContent,/25 кр/);
- await Promise.all([app.go('scene'),app.go('scene')]);
- assert.deepEqual(calls.map(r=>r.action),['ideas','generate','result']);
- assert.deepEqual(calls[1].idea,idea);assert.equal(calls[1].price,25);
- assert.equal(runs[0][3].scene,idea.scene);
- await app.runTeam({id:calls[1].id,project:app.doc,action:'scene',payload:calls[1]},true);
- assert.equal(calls.at(-1).action,'result');assert.equal(calls.length,4);assert.deepEqual(panels,[]);
-});
-test('Preview is free. Navigation, 2K, add, replace and resetting on a new topic work',async()=>{
- const {app,calls,$,panels}=editor();
- await $('think').onclick();$('nextIdea').onclick();
- assert.deepEqual(calls.map(r=>r.action),['ideas']);
- $('quality').value='medium';app.change();
- assert.match($('replaceTeam').lastChild.textContent,/40 кр/);
- await app.go('scene');
- assert.equal(calls[1].idea.scene,'Второй образ');assert.equal(calls[1].price,40);
- $('topic').value='Что делать с выходными';app.change();assert.equal($('choice').hidden,true);
- const target={};app.doc.layers.push(target);app.active=()=>target;
- for(const action of ['add','replace']){
-  await app.go(action);
-  assert.equal(calls.at(-2).count,1);assert.equal(calls.at(-2).idea,undefined)
- }
- assert.deepEqual(calls.map(r=>r.action),['ideas','generate','result','generate','result','generate','result']);
- assert.deepEqual(panels,[]);
-});
-test('Cancelling while the planner is working prevents paid submission',async()=>{
- const {app,calls,$,panels,messages}=editor();
- app.planner=signal=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)));
- const work=app.go('scene');$('cancel').onclick();await work;
- assert.deepEqual(calls.map(r=>r.action),['ideas']);assert.deepEqual(panels,[]);
- assert.match(messages[0],/не потрачены/);
-});
-
-test('Keep the headline object in the actual layers when the model also proposes tangents',()=>{
- const onTopic={scene:'Кеды на шее у мамы.',objects:['Мама с кедами на шее','Чистая школьная доска']};
- const data={anchor:'кеды',ideas:[idea,onTopic]};
- assert.deepEqual(parseIdeas(data,2,'Кто помнит про кеды?'),[onTopic]);
- assert.deepEqual(parseIdeas(data,2,'Ранний подъём'),[idea,onTopic]);
-});
-test('Retry only the free planning step once after a malformed preview, and respect quota errors',async t=>{
- const {api,login,a,b,env,stats}=setup(t);
- let calls=0;
- env.AI={run:async()=>++calls===1?{response:'{'}:{ideas:[idea]}};
- const body={text:'Семейный выходной',count:2};
- assert.deepEqual(await (await api('ideas',body,await login(a))).json(),{ideas:[idea]});
- assert.equal(calls,2);
- env.AI.run=async()=>{calls++;throw Object.assign(Error('quota'),{status:429})};
- assert.equal((await api('ideas',body,await login(b))).status,503);
- assert.equal(calls,3);assert.equal(stats.payload,undefined);
-});
-
-test('Direct scene mode skips planning and submits the actual description only once',async()=>{
- const {app,calls,$}=editor();
- $('ownScene').checked=true;
- await app.go('scene');
- assert.deepEqual(calls.map(c=>c.action),['generate','result']);
- assert.equal(calls[0].direct,true);
- const payload=imageRequest({...calls[0],aspect:'9:16'});
- assert.equal(payload.aspect_ratio,'9:16');
- assert.match(payload.prompt,/Ранние подъёмы/);
- assert.doesNotMatch(payload.prompt,/LEFT cell|invisible equal-width|transparent vertical gaps/);
-});
 function engine(){
  const env={doc:{w:1200,h:630},clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),rad:x=>x*Math.PI/180};
  runInNewContext(script.slice(script.indexOf('function motif('),script.indexOf('function planSheet(')),env);
@@ -774,7 +567,10 @@ test('Seasonal and sensitive treatments differ, and a manual cut respects rotati
 });
 test('Recovery distinguishes a composed scene from an old sheet or a standalone cutout',async t=>{
  const {api,job,login,a,state}=setup(t),cookie=await login(a),item=job();
- assert.equal((await api('generate',item,cookie)).status,202);
+ const member=state.one('SELECT member FROM sessions LIMIT 1').member;
+ state.reserve(item.id,member,25);
+ state.rows('UPDATE jobs SET remote=? WHERE id=?','old',item.id);
+ state.rows('INSERT INTO scenes VALUES(?,?)',item.id,3);
  assert.equal((await (await api('status',{},cookie)).json()).sceneCount,3);
  state.rows('DELETE FROM scenes');
  assert.equal((await (await api('status',{},cookie)).json()).sceneCount,0);
@@ -841,7 +637,7 @@ test('The same request path adds a single cutout or a whole action and preserves
   $('topic').value=doc.topic=text;
   await Promise.all([app.go('scene'),app.go('scene')]);
   assert.deepEqual(panels,[]);
-  assert.equal(doc.layers.at(-1).request,text);assert.equal(doc.layers.at(-1).prompt,'Готовый текст — '+text);
+  assert.equal(doc.layers.at(-1).request,text);assert.equal(doc.layers.at(-1).prompt,text);
   assert.equal(doc.layers.at(-1).name,text);assert.equal(doc.topic,'');
   if(doc.layers.length===2)Object.assign(doc.layers[1],{x:.22,y:.7,h:.41,angle:17});
  }
@@ -849,15 +645,15 @@ test('The same request path adds a single cutout or a whole action and preserves
  assert.equal(doc.bg,'#ffaec6');assert.equal(doc.screen,false);assert.equal(doc.amount,30);assert.equal(doc.grain,15);
  assert.ok(Math.hypot(doc.layers[2].x-.22,doc.layers[2].y-.7)>.27);assert.equal(doc.layers[1].angle,17);assert.equal(doc.layers[1].x,.22);
  assert.equal(app.idx,2);assert.equal(app.mode,'obj');
- assert.deepEqual(calls.map(r=>r.action),['brief','generate','result','brief','generate','result']);
- assert.deepEqual(calls.filter(r=>r.action==='generate').map(r=>[r.flow,r.price]),[['print',40],['print',40]]);
+ assert.deepEqual(calls.map(r=>r.action),['generate','result','generate','result']);
+ assert.deepEqual(calls.filter(r=>r.action==='generate').map(r=>[r.flow,r.price]),[['print',25],['print',25]]);
  app.restore(app.undo,app.redo);assert.equal(app.doc.layers.length,2);
  assert.equal(app.doc.topic,'две большие цифры тройки грызут дневник');
  app.restore(app.redo,app.undo);assert.equal(app.doc.layers.length,3);
  app.doc.topic=$('topic').value='следующий запрос';
- await app.openPrint('png','','minimal','',false);
+ await app.openPrint('png','',false);
  assert.equal(app.doc.layers.length,4);assert.equal(app.doc.topic,'следующий запрос');
- assert.equal(calls.length,6)
+ assert.equal(calls.length,4)
 });
 test('The layer limit stops the new creation before signalled generation or a charge',async()=>{
  const {app,calls,messages}=editor();app.state.collageFlows=true;app.doc.layers=Array(24).fill({});
@@ -871,22 +667,30 @@ test('Transparent export draws all user layers in order, without the backdrop or
  env.drawLayers({drawImage:c=>output.push(c.name)},true);assert.deepEqual(output,['book','circle']);
  output.length=0;env.drawLayers({drawImage:c=>output.push(c.name)},false);assert.deepEqual(output,['dots','book','circle'])
 });
-test('An isolated noun and an action follow the same route with no leakage from the canvas or earlier layers',async t=>{
- const {api,login,a,job,env,stats}=setup(t),key=await login(a);
- env.AI.run=async()=>{throw Error('must not use Gemma')};
- for(const [text,out] of [
-  ['книжка','Одна небольшая книжка с тёмным корешком.'],
-  ['две тройки грызут дневник','Две огромные тройки впились зубами в школьный дневник.'],
-  ['огромные цифры "3" мультяшные кусают девочку','Мультяшные цифры «3» кусают девочку за рукава.']
- ]){
-  const item={...job(),flow:'print',aspect:'1:1',text,layout:{items:[{kind:'клубок'},{kind:'бумага'}],field:'#eeeeee'},mood:'school'};
-  stats.improved=out;
-  assert.equal(await lock(api,item,key),out);
-  assert.deepEqual(stats.improvements.at(-1),{prompt:text,type:'image',language:'ru'});
-  assert.equal((await api('generate',{...item,layout:null,mood:'holiday'},key)).status,202);
-  assert.deepEqual(stats.payload,{prompt:out,transparent_background:true,aspect_ratio:'1:1',resolution:'2k',count:1})
+test('Six literal prompts use the same technical suffix and one native transparent image each',async t=>{
+ const {api,login,a,job,stats,state}=setup(t),key=await login(a);
+ const suffix=printRequest({text:'x'}).prompt.slice(1);
+ for(const text of ['Раскрытый школьный дневник','Девочка в шапке Санта-Клауса','Портрет девочки в шапке Санта-Клауса','Девочка смотрит на Санта-Клауса','Две большие мультяшные цифры 3 грызут школьный дневник','Капли дождя, вырезанные из бумаги']){
+  const item={...job(),text,aspect:'9:16',mood:'holiday',prepared:'extra',layout:{color:'red'},idea:'extra'};
+  assert.equal((await api('generate',item,key)).status,202);
+  assert.deepEqual(stats.payload,{prompt:text+suffix,transparent_background:true,aspect_ratio:'1:1',resolution:'1.5k',count:1})
  }
- assert.equal(stats.paid,3);assert.equal(stats.improvements.length,3)
+ for(const path of ['ideas','brief'])assert.equal((await api(path,job(),key)).status,404);
+ assert.equal(stats.paid,6);assert.equal(state.balance().remaining,4850)
+});
+test('Native whites survive, opaque and false alpha are rejected, uniform borders are removed',()=>{
+ const env={};
+ runInNewContext(script.slice(script.indexOf('function clearField('),script.indexOf('async function generatedCutout(')),env);
+ const data=new Uint8ClampedArray(32*32*4);
+ patchPixels(data,32,4,4,24,24,255,255,255);
+ const original=data.slice();
+ env.ensureAlpha(data,32,32);assert.deepEqual(data,original);
+ data.fill(255);assert.throws(()=>env.ensureAlpha(data,32,32));
+ for(let i=0;i<1024;i++)data.fill(((i>>2)+(i>>7))%2?200:255,i*4,i*4+3);
+ assert.throws(()=>env.ensureAlpha(data,32,32));
+ patchPixels(data,32,0,0,32,32,40,80,110);
+ patchPixels(data,32,4,4,24,24,255,255,255);
+ env.ensureAlpha(data,32,32);assert.equal(data[3],0);assert.equal(data[4*400+3],255)
 });
 test('Stock examples replace their old graphics on restyle, without ever reclassifying user shapes',()=>{
  const env={};
@@ -895,122 +699,4 @@ test('Stock examples replace their old graphics on restyle, without ever reclass
  const ready=env.exampleProject(project);
  assert.equal(ready.topic,'');assert.equal(ready.layers[0].decoration,true);assert.equal(ready.layers[1].decoration,false);
  assert.equal(project.layers[0].decoration,undefined)
-});
-
-test('Price rules handle listed, unlisted and variable Improve Prompt fees',()=>{
- const row={path:improvePath,credits:2};
- assert.equal(promptPrice({endpoints:[{path:'/other'}]}),0);
- assert.equal(promptPrice({endpoints:[row]}),2);
- for(const catalog of [null,{}, {endpoints:[]},{endpoints:[{...row,quantity:{}}]},{endpoints:[row],priced_at_runtime:[row]},{endpoints:[{...row,variants:[{credits:4}]}]}])
-  assert.throws(()=>promptPrice(catalog))
-});
-test('A priced improvement requires an accurate label, reserves separately and cannot exceed the team budget',async t=>{
- const {api,login,a,job,state,stats}=setup(t),key=await login(a);
- stats.catalog={endpoints:[{path:improvePath,credits:2}]};
- const item={...job(),flow:'print',aspect:'1:1',promptId:crypto.randomUUID()};
- const stale=await api('brief',item,key);
- assert.equal(stale.status,409);assert.equal((await stale.json()).promptPrice,2);assert.equal(stats.improvements.length,0);
- item.promptPrice=2;
- await lock(api,item,key);
- assert.equal(state.balance().remaining,4998);
- assert.equal((await api('brief',item,key)).status,409);
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal(state.balance().remaining,4973);
- assert.ok(state.reserve(crypto.randomUUID(),'team',4972));
- assert.equal((await api('brief',{...item,promptId:crypto.randomUUID()},key)).status,409);
- assert.equal(stats.improvements.length,1);assert.equal(stats.prices,1)
-});
-test('Malformed output stops before an image request. Manual correction needs no second Improve Prompt call',async t=>{
- const {api,login,a,job,stats}=setup(t),key=await login(a);
- const item={...job(),flow:'print',aspect:'1:1'};
- for(const bad of [' ',null,123,'я'.repeat(10001)]){
-  stats.improved=bad;
-  assert.equal((await api('brief',item,key)).status,503);
-  assert.equal((await api('brief',{...item,edited:bad},key)).status,422);
- }
- assert.equal(stats.paid,0);
- const fixed='Две нарисованные на бумаге цифры «3»';
- await lock(api,Object.assign(item,{edited:fixed}),key);
- assert.equal((await api('generate',item,key)).status,202);
- assert.equal(stats.payload.prompt,fixed);assert.equal(stats.improvements.length,4)
-});
-test('An expired proof can be renewed with unchanged text, while background edits leave the client payload unchanged',async t=>{
- const {api,login,a,job,state,stats}=setup(t),key=await login(a);
- const env={doc:{w:1200,h:630,mood:'holiday',bg:'#333333'},sceneAspect:()=> '16:9'};
- runInNewContext(script.slice(script.indexOf('function coverPayload('),script.indexOf('const ideaKey=')),env);
- const item={...env.coverPayload('три капли')};
- env.doc.bg='#ffffff';env.doc.mood='school';env.doc.layers=[{motif:'yarn'}];
- assert.deepEqual(item,{flow:'print',text:'три капли',aspect:'16:9'});
- assert.deepEqual({...env.coverPayload('три капли')},item);
- const payload={...job(),...item},edited=await lock(api,payload,key);
- state.rows('UPDATE prepared SET expires=1');
- assert.equal((await api('generate',payload,key)).status,409);
- await lock(api,Object.assign(payload,{edited}),key);
- assert.equal((await api('generate',payload,key)).status,202);
- assert.equal(stats.improvements.length,1);assert.equal(stats.payload.prompt,edited)
-});
-
-function layerEditor(){
- const view=editor(),{app,$}=view;
- Object.assign(app,{doc:{topic:'объект',layers:[],w:1200,h:630},openPrint:async()=>{}});
- $('topic').value=app.doc.topic;
- app.state.collageFlows=true;app.change();
- return view
-}
-test('Improve and then generate reuses the exact preview after restyling, even on double clicks',async()=>{
- const {app,calls,$,messages}=layerEditor();
- await Promise.all([$('previewBrief').onclick(),$('previewBrief').onclick()]);
- const prompt=$('prepared').value;
- assert.equal(prompt,'Готовый текст — объект');
- assert.equal($('topic').hidden,true);
- app.doc.bg='#ffffff';app.doc.mood='winter';app.change();
- await Promise.all([app.go('scene'),app.go('scene')]);
- assert.deepEqual(messages,[]);
- assert.deepEqual(calls.map(c=>c.action),['brief','generate','result']);
- assert.equal(calls[1].prepared,prompt);
- for(const c of calls)for(const k of ['bg','layout','mood','items'])assert.ok(!(k in c))
-});
-test('A corrected prompt is signed without rewriting, including quotes and line breaks',async()=>{
- const {app,calls,$}=layerEditor();
- await $('previewBrief').onclick();
- const edited='Цифры "3" грызут дневник.\nВидны зубы.  ';
- $('prepared').oninput({target:{value:edited}});
- $('backBrief').onclick();
- assert.equal($('previewBrief').textContent,'Открыть готовый промпт');
- await $('previewBrief').onclick();
- await app.go('scene');
- assert.deepEqual(calls.map(c=>c.action),['brief','brief','generate','result']);
- assert.equal(calls[1].edited,edited);assert.equal(calls[2].prepared,edited)
-});
-test('An in-flight preview cannot overwrite a different request or trigger a concurrent generation',async()=>{
- const {app,calls,$}=layerEditor();
- let finish;
- app.brief=()=>new Promise(resolve=>{finish=resolve});
- const started=$('previewBrief').onclick();
- assert.equal($('generate').disabled,true);
- await app.go('scene');
- $('topic').value=app.doc.topic='новый текст';
- finish(Response.json({artBrief:'старый',seedPrompt:'старый'}));
- await started;
- assert.equal(app.doc.artBrief,undefined);assert.equal($('generate').disabled,false);
- assert.deepEqual(calls.map(c=>c.action),['brief'])
-});
-test('A failed improvement never falls through to an image request. A deliberate manual edit works',async()=>{
- const {app,calls,$}=layerEditor();
- app.brief=()=>Response.json({error:'Magnific не отвечает'},{status:503});
- await app.go('scene');
- assert.deepEqual(calls.map(c=>c.action),['brief']);
- assert.equal($('manualBrief').hidden,false);$('manualBrief').onclick();
- app.brief=null;
- await app.go('scene');
- assert.equal(calls[1].edited,'объект');assert.equal(calls[2].prepared,'объект')
-});
-test('No image is generated when preview and provider prompt disagree or the user cancels',async()=>{
- const {app,calls,$}=layerEditor();
- app.brief=()=>Response.json({artBrief:'первый',seedPrompt:'первый + фон'});
- await app.go('scene');
- app.brief=(_,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)));
- const task=app.go('scene');
- $('cancel').onclick();await task;
- assert.deepEqual(calls.map(c=>c.action),['brief','brief'])
 });

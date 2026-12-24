@@ -3,9 +3,6 @@ main = "worker.mjs"
 compatibility_date = "2026-04-01"
 workers_dev = true
 
-[ai]
-binding = "AI"
-
 [assets]
 directory = "./public"
 binding = "ASSETS"
