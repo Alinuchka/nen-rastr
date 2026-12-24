@@ -287,11 +287,11 @@ const sample={name:'Ранний подъём',bg:palette[0],photos:[
  ...[-38,-15,8].map((a,i)=>({name:'Луч '+(i+1),kind:'polygon',x:.638-(i-1)*.011,y:.724-(i-1)*.069,w:.10,h:.042,angle:a,front:true,color:palette[4],points:[{x:0,y:0},{x:1,y:.5},{x:0,y:1}]}))
 ]};
 function layer(o,photo=false){
- const kind=photo?'photo':['polygon','ellipse','line','motif'].includes(o.kind)?o.kind:'ellipse';
+ const kind=photo?'photo':o.kind==='digit'&&typeof o.digit==='string'&&/^[0-9]$/.test(o.digit)?'digit':['polygon','ellipse','line','motif'].includes(o.kind)?o.kind:'ellipse';
  let points=Array.isArray(o.points)?o.points.slice(0,64).map(p=>({x:numeric(p.x,.5,0,1),y:numeric(p.y,.5,0,1)})):[];
  if(points.length<3&&kind==='polygon')points=star();
  if(points.length<2&&kind==='line')points=[{x:0,y:0},{x:1,y:1}];
- return {kind,decoration:!photo&&!!o.decoration,motif:String(o.motif||'').slice(0,20),cover:photo&&!!o.cover,keepColor:photo&&!!o.keepColor,name:String(o.name||'Слой').slice(0,60),request:String(o.request||'').slice(0,2500),prompt:String(o.prompt||'').slice(0,10000),x:numeric(o.x,.5,-.5,1.5),y:numeric(o.y,.5,-.5,1.5),h:numeric(o.h,.58,.0001,2.4),w:numeric(o.w,.4,.0001,2.4),angle:numeric(o.angle,0,-180,180),color:col(o.color,palette[2]),tint:col(o.tint,'none'),outline:numeric(o.outline,photo?10:0,0,32),contrast:numeric(o.contrast,8,-70,80),light:numeric(o.light,2,-50,50),strength:numeric(o.strength,photo?100:38,0,150),points,hidden:!!o.hidden,flip:!!o.flip,src:photo?o.src:undefined};
+ return {kind,digit:kind==='digit'?o.digit:undefined,decoration:!photo&&!!o.decoration,motif:String(o.motif||'').slice(0,20),cover:photo&&!!o.cover,keepColor:photo&&!!o.keepColor,name:String(o.name||'Слой').slice(0,60),request:String(o.request||'').slice(0,2500),prompt:String(o.prompt||'').slice(0,10000),x:numeric(o.x,.5,-.5,1.5),y:numeric(o.y,.5,-.5,1.5),h:numeric(o.h,.58,.0001,2.4),w:numeric(o.w,.4,.0001,2.4),angle:numeric(o.angle,0,-180,180),color:col(o.color,palette[2]),tint:col(o.tint,'none'),outline:numeric(o.outline,photo?10:0,0,32),contrast:numeric(o.contrast,8,-70,80),light:numeric(o.light,2,-50,50),strength:numeric(o.strength,photo?100:38,0,150),points,hidden:!!o.hidden,flip:!!o.flip,src:photo?o.src:undefined};
 }
 function fromPlan(plan,sources,w,h,topic){
  const shapes=plan.shapes.slice(0,6).map(s=>({...s,decoration:true})),back=shapes.filter(x=>!x.front),front=shapes.filter(x=>x.front);
@@ -329,8 +329,21 @@ function dims(l){
  const h=doc.h*l.h,m=images.get(l.src);
  return {w:m?h*m.width/m.height:l.w*doc.w,h}
 }
+function digitMetrics(g,digit){
+ g.font='bold 500px Arial, sans-serif';
+ g.textAlign='left';g.textBaseline='alphabetic';
+ const m=g.measureText(digit);
+ return {width:m.actualBoundingBoxLeft+m.actualBoundingBoxRight,height:m.actualBoundingBoxAscent+m.actualBoundingBoxDescent,left:m.actualBoundingBoxLeft,top:m.actualBoundingBoxAscent}
+}
 function shape(g,l,w,h){
  g.fillStyle=g.strokeStyle=l.color;g.lineWidth=Math.max(4,Math.min(w,h)*.08);g.lineCap=g.lineJoin='round';g.beginPath();
+ if(l.kind==='digit'){
+  g.save();
+  const m=digitMetrics(g,l.digit);
+  g.scale(w/m.width,h/m.height);
+  g.fillText(l.digit,m.left,m.top);
+  g.restore();return
+ }
  if(l.kind==='motif')return motif(g,l,w,h);
  if(l.kind==='ellipse')g.ellipse(w/2,h/2,w/2,h/2,0,0,2*Math.PI);
  else l.points.forEach((p,i)=>g[i?'lineTo':'moveTo'](p.x*w,p.y*h));
@@ -427,7 +440,10 @@ function raster(l){
  for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
   let j=i*4;
   let white=0;
-  if(photo&&rim){
+  if(l.kind==='digit'&&!rim){
+   alpha[i]=p[j+3];
+   if(!power)continue
+  }else if(photo&&rim){
    const sourceAlpha=clamp((p[j+3]-38)/217,0,1);
    const total=rim[i];
    const paper=Math.max(0,total-sourceAlpha);
@@ -511,7 +527,9 @@ $('close').onclick=()=>$('modal').close();
 function section(target,title){let s=el('section');s.append(el('h2','',title));target.append(s);return s}
 function thumb(l){
  if(l.kind==='photo'){let i=el('img');i.alt='';i.src=l.src;return i}
- let c=newCanvas(75,75),g=c.getContext('2d');g.translate(6,6);shape(g,l,63,63);
+ let c=newCanvas(75,75),g=c.getContext('2d');
+ const w=l.kind==='digit'?63*Math.min(1,dims(l).w/dims(l).h):63;
+ g.translate((75-w)/2,6);shape(g,l,w,63);
  let i=el('img');i.alt='';i.src=c.toDataURL();return i
 }
 function layers(){
@@ -612,7 +630,7 @@ function loadControls(){
 function insert(l){if(doc.layers.length>=24)return notice('Максимум 24 слоя');remember();doc.layers.push(l);idx=doc.layers.length-1;editing=true;mode='obj';refresh()}
 function reorder(i,j){if(i<0||j<0||j>=doc.layers.length||!doc.layers[i]||i===j)return;remember();doc.layers.splice(j,0,doc.layers.splice(i,1)[0]);idx=j;mode='obj';layers();redraw();properties();changeTab('obj')}
 function limitSize(l){const {w,h}=dims(l),ratio=Math.max(w/doc.w/2.4,h/doc.h/2,Math.hypot(w,h)/3400,1);l.h/=ratio;if(l.kind!=='photo')l.w/=ratio}
-$('topic').oninput=e=>{doc.topic=e.target.value;scheduleDraft()};
+$('topic').oninput=e=>{doc.topic=e.target.value;coverControls();scheduleDraft()};
 $('topic').onchange=()=>{if(validTheme(doc.mood)==='auto')stylePicker()};
 $('objTab').onclick=()=>{editing=true;changeTab('obj')};$('pageTab').onclick=()=>changeTab('page');
 function printDefaults(w,h){
@@ -764,8 +782,17 @@ let team={enabled:false,connected:false,collageFlows:true},lastRequest=null;
 const number=n=>n.toLocaleString('ru-RU');
 const setText=(button,text)=>{if(button)button.lastChild.textContent=text};
 const coverPrices={print:{price:25,priceEstimated:false},retouch:{price:80},layers:{price:260}};
+// Only a bare digit or “цифра 3” bypasses Magnific. Descriptive prompts stay literal.
+function plainDigit(text){
+ return /^(?:цифра\s+)?([0-9])$/iu.exec(text.trim())?.[1]
+}
 function coverControls(){
  setText($('sceneLoad'),'Загрузить фото');
+ if(plainDigit($('topic').value)){
+  setText($('generate'),'Создать слой · 0 кр.');
+  $('cost').textContent='Плоская цифра без ИИ. Цвет можно менять.';
+  return
+ }
  const price=number(coverPrices.print.price)+' кр.';
  setText($('generate'),team.connected?'Создать слой · '+price:'Войти по коду НЭН');
  $('cost').textContent=team.connected?'Осталось '+(team.estimated?'≈ ':'')+number(team.remaining)+' из '+number(team.limit)+' кр.':'Один слой · '+price;
@@ -2356,6 +2383,16 @@ function swap(i,src,description,name){
 async function generate(text){
  if(job)return;
  if(doc.layers.length>=24)return notice('Максимум 24 слоя. Освободи место перед генерацией.');
+ const digit=plainDigit(text);
+ if(digit){
+  const m=digitMetrics(ctx,digit);
+  const pose=nextPosition(doc,m,0,{x:.5,y:.5});
+  const w=pose.h*doc.h*m.width/m.height/doc.w;
+  const color=doc.bg==='#252527'||doc.bg==='#000000'?'#ffffff':'#252527';
+  insert(layer({kind:'digit',digit,name:'Цифра '+digit,...pose,w,color,strength:0,outline:0}));
+  doc.topic='';$('topic').value='';cost();scheduleDraft();
+  return notice('Цифра добавлена. Выбери цвет в настройках слоя.')
+ }
  if(!team.connected&&!team.offline)return $('sign').click();
  if(!text.trim())return notice('Опиши, что добавить на холст');
  return team.connected?startTeam(text):manual('scene',text)

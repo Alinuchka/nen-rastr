@@ -700,3 +700,24 @@ test('Stock examples replace their old graphics on restyle, without ever reclass
  assert.equal(ready.topic,'');assert.equal(ready.layers[0].decoration,true);assert.equal(ready.layers[1].decoration,false);
  assert.equal(project.layers[0].decoration,undefined)
 });
+
+test('Plain digits are free, descriptive requests still go to Magnific unchanged',async()=>{
+ const {app,$,calls}=editor();
+ for(const text of ['3','0',' цифра 3 ','Цифра 9']){
+  $('topic').value=text;app.change();
+  assert.equal($('generate').lastChild.textContent,'Создать слой · 0 кр.');
+ }
+ for(const text of ['33','3D','красная цифра 3','две цифры 3 грызут дневник']){
+  $('topic').value=text;app.change();
+  assert.equal($('generate').lastChild.textContent,'Создать слой · 25 кр.');
+ }
+ Object.assign(app,{ctx:{},digitMetrics:()=>({width:60,height:100}),nextPosition:()=>({x:.5,y:.5,h:.5}),
+  layer:x=>x,insert:x=>app.doc.layers.push(x)});
+ Object.assign(app.doc,{w:1200,h:630});
+ $('topic').value='3';await app.go();
+ assert.equal(calls.length,0);
+ assert.equal(app.doc.layers[0].digit,'3');
+ assert.equal(app.doc.layers[0].strength,0);
+ assert.equal(app.doc.layers[0].outline,0);
+ assert.equal($('topic').value,'')
+});
