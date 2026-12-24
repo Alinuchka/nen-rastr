@@ -1,29 +1,7 @@
-// The preview and the request share one Russian description of the layout.
-const themes=new Set('holiday quiet play comic warm calm loud dream night party school talk summer autumn minimal'.split(' '));
-export function printStyle(mood,layout){
- const lines=[];
- if(layout){
-  const hex=v=>{if(typeof v!=='string'||!/^#[\da-f]{6}$/i.test(v))throw Error('color');return v};
-  const pct=v=>{if(!Number.isFinite(v)||v<-.5||v>2.5)throw Error('geometry');return Math.round(v*100)+'%'};
-  const labels={ellipse:'круг',polygon:'фигура',line:'линия',arch:'арка',signal:'лучи',torn:'бумага',bauble:'шар',wave:'волна',zig:'зигзаг',bolt:'молния',split:'диагональ',ring:'кольцо',heart:'сердце',snow:'снег',grid:'клетка',sparkles:'искры',rain:'дождь',dots:'точки',confetti:'конфетти',drift:'склон',steps:'ступени',orbit:'орбита',flower:'цветок',cloud:'облако',pine:'ель',rays:'лучи',smile:'улыбка',stamp:'марка',burst:'взрыв',leaf:'лист',scribble:'клубок',lune:'луна',rect:'прямоугольник',star:'звезда',paper:'лист бумаги',chat:'реплика',stripe:'полосы',bell:'колокольчик',bow:'бант',beam:'полоса',cross:'крест',arrow:'стрелка',spiral:'спираль',sun:'солнце',ribbon:'лента'};
-  const {bg,items,x,y}=layout;
-  if(!Array.isArray(items)||items.length>6)throw Error('layout');
-  const shapes=items.map(p=>{
-   const name=typeof p.kind==='string'&&Object.hasOwn(labels,p.kind)?labels[p.kind]:'элемент';
-   if(!Number.isFinite(p.angle)||Math.abs(p.angle)>180)throw Error('angle');
-   return name+' '+hex(p.color)+' в точке '+pct(p.x)+' × '+pct(p.y)+', размер '+pct(p.w)+' × '+pct(p.h)+(p.angle?', наклон '+Math.round(p.angle)+'°':'')
-  });
-  const base=hex(bg),rgb=hex(layout.field||base).slice(1).match(/../g).map(s=>parseInt(s,16));
-  const dark=.21*rgb[0]+.72*rgb[1]+.07*rgb[2]<135;
-  lines.push('Подложка уже есть в редакторе. Учитывай только её контраст и композицию, не рисуй её. Фон '+bg+(shapes.length?', '+shapes.join(', '):', однотонный')+'. Центр действия в макете — '+pct(x)+' по ширине и '+pct(y)+' по высоте. Оставь небольшие боковые акценты открытыми. '+(dark?'Светлые края силуэта для контраста с тёмной подложкой.':'Выразительные тёмные края силуэта на светлой подложке.'))
- }
- if(mood==='holiday')lines.push('Новогоднее настроение. Если цвет не задан, один красный акцент на предмете из сюжета.');
- lines.push('Одна фотореалистичная вырезка. Прозрачный альфа-канал вокруг силуэта и в просветах. Никаких подложек, белых прямоугольников, рамок, шахматной сетки или интерьера. Только то, что прямо описано. Для отдельного предмета сохрани форму и количество, не добавляй людей. Если описано взаимодействие, покажи его целиком, включая точки контакта. Сохрани запрошенные границы фрагмента и небольшой прозрачный отступ со всех сторон. Чёрно-белая фотография с естественными полутонами, сохрани указанные цветовые акценты. Без растра, обводки, лишних надписей, декораций и падающих теней.');
- return lines.join('\n')
-}
-export function printRequest({text,aspect,mood,layout},direction=''){
- if(typeof text!=='string'||!text.trim()||text.length>1600||!themes.has(mood)||!['16:9','4:3','1:1','4:5','9:16'].includes(aspect))throw new TypeError('Invalid photo brief');
- const prompt=(direction||text.trim())+'\n\n'+printStyle(mood,layout);
+// The editable prompt is the entire Seedream prompt. The canvas stays local.
+export function printRequest({text,aspect},prompt=text){
+ const valid=(value,n)=>typeof value==='string'&&value.trim()&&value.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value);
+ if(!valid(text,2500)||!valid(prompt,10000)||!['16:9','4:3','1:1','4:5','9:16'].includes(aspect))throw new TypeError('Invalid prompt');
  return {prompt,transparent_background:true,aspect_ratio:aspect,resolution:'2k',count:1}
 }
 export function imageRequest({text,count,quality,idea,aspect,direct}){

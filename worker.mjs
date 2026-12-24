@@ -1,12 +1,12 @@
-import {imageRequest,printRequest,printStyle} from './request.mjs';
+import {imageRequest,printRequest} from './request.mjs';
 import {planIdeas} from './ideas.mjs';
 import {coverResult} from './flows.mjs';
-import {directScene} from './director.mjs';
+import {improvePrompt,promptPrice} from './director.mjs';
 import {editPaths,editRequest,designParts,readPNG,uploadPNG} from './editing.mjs';
 
 export const LIMIT = 5000;
 export const period = (now=Date.now())=>new Date(now+3*3600000).toISOString().slice(0,7);
-const endpoint='https://api.magnific.com/v2';
+const endpoint='https://api.magnific.com';
 const model='/images/generate/seedream-5-5';
 const cookie='__Host-rastr';
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
@@ -137,7 +137,7 @@ async function smallJson(req){
  for(;;){
    const {done,value}=await reader.read();if(done)break;
    n+=value.length;
-   if(n>16000){await reader.cancel();return null}
+   if(n>(new URL(req.url).pathname==='/api/brief'||new URL(req.url).pathname==='/api/generate'?54000:16000)){await reader.cancel();return null}
    body+=decoder.decode(value,{stream:true});
  }
  try{return JSON.parse(body+decoder.decode())}catch{return null}
@@ -302,35 +302,46 @@ export class TeamBudget {
   if(!preview&&this.balance().remaining===0)return error('Месячный лимит команды исчерпан.',409);
   const issue=keyIssue(this.env);
   if(issue)return error(issue+' Генерация не запущена.',502);
-  if((path==='/api/generate'||preview)&&print){
-   if(!preview&&(typeof id!=='string'||!uuid.test(id)||this.one('SELECT id FROM jobs WHERE id=?',id)))return error('Проверьте номер запроса.',409);
-   const keyFor=value=>digest(JSON.stringify([member,text,input.mood,input.aspect,printRequest(input,value).prompt]));
+  if(print&&path!=='/api/quote'){
+   // Only digests are kept on the server. Canvas colours, artwork and theme
+   // never affect the proof or either call to the provider.
+   const keyFor=value=>digest(JSON.stringify(['improve-v1',member,text,input.aspect,value]));
    this.rows('DELETE FROM prepared WHERE expires<=?',now);
-   if(!preview&&typeof input.prepared==='string'&&input.prepared){
-    if(input.prepared.length>1250||!this.one('SELECT digest FROM prepared WHERE digest=? AND expires>?',await keyFor(input.prepared),now))
-     return error('Описание устарело. Обновите промпт перед генерацией. Списания не было.',409);
-    artBrief=input.prepared
+   if(!preview){
+    if(typeof id!=='string'||!uuid.test(id)||this.one('SELECT id FROM jobs WHERE id=?',id))return error('Проверьте номер запроса.',409);
+    if(typeof input.prepared!=='string'||!input.prepared||input.prepared.length>10000||
+       !this.one('SELECT digest FROM prepared WHERE digest=? AND expires>?',await keyFor(input.prepared),now))
+     return error('Промпт не зафиксирован или устарел. Обновите страницу и проверьте текст. Списания за изображение не было.',409);
+    artBrief=input.prepared;
+    payload=printRequest(input,artBrief)
    }else{
     this.rows('DELETE FROM ideas_usage WHERE started<=?',now-3600000);
-    if(this.one('SELECT attempts FROM ideas_usage WHERE member=?',member)?.attempts>=60)return error('Лимит подготовки описаний на час исчерпан. Списания не было.',429);
+    if(this.one('SELECT attempts FROM ideas_usage WHERE member=?',member)?.attempts>=60)return error('Достигнут часовой лимит подготовки промптов.',429);
     this.rows('INSERT INTO ideas_usage VALUES(?,1,?,?) ON CONFLICT(member) DO UPDATE SET attempts=attempts+1,last=excluded.last',member,now,now);
-    try{
-     if(preview&&Object.hasOwn(input,'edited')){
-      if(typeof input.edited!=='string'||!input.edited.trim()||input.edited.length>1250||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(input.edited))
-       return error('Проверьте текст промпта. Допустимо до 1 250 знаков.',422);
-      artBrief=input.edited.trim()
-     }else artBrief=await directScene(this.env.AI,input,printStyle(input.mood,input.layout))
+    let fee=0;
+    if(Object.hasOwn(input,'edited')){
+     try{artBrief=printRequest(input,input.edited).prompt}
+     catch{return error('Проверьте промпт. Допустимо от 1 до 10 000 знаков.',422)}
+    }else{
+     try{fee=await this.improvePrice()}
+     catch{return error('Magnific не подтвердил стоимость улучшения. Запрос не отправлен.',503)}
+     if(fee!==(input.promptPrice??0)||fee&&input.month!==period())
+      return send({promptPrice:fee,error:'Стоимость улучшения изменилась. Проверьте цену на кнопке.'},409);
+     if(fee&&(!uuid.test(input.promptId||'')||!this.reserve(input.promptId,member,fee)))
+      return error('Не хватает кредитов для улучшения или запрос уже отправлен.',409);
+     try{
+      const improved=await improvePrompt(this.provider.bind(this),text);
+      artBrief=printRequest(input,improved).prompt
+     }catch(e){
+      if(fee&&[400,401,402,403,404,422,429].includes(e.status))
+       this.rows('DELETE FROM jobs WHERE id=? AND member=? AND remote IS NULL',input.promptId,member);
+      const reason=e.status===429?'Magnific просит немного подождать.':e.status===403||e.status===401?'Нет доступа к Improve Prompt в Magnific.':'Magnific не вернул улучшенный промпт.';
+      return error(reason+' Изображение не запускалось. Можно поправить исходный текст вручную.',503)
+     }
     }
-    catch(e){
-     if(e?.message==='scene mismatch')return error('ИИ упустил важную деталь сюжета. Обновите промпт бесплатно. Кредиты не списаны.',422);
-     return error('Не удалось подготовить промпт. Генерация не запускалась, кредиты не списаны. Повторите позже.',503)
-    }
-   }
-   if(preview){
     this.rows('INSERT OR REPLACE INTO prepared VALUES(?,?)',await keyFor(artBrief),Date.now()+3600000);
-    return send({artBrief,seedPrompt:printRequest(input,artBrief).prompt})
+    return send({artBrief,seedPrompt:artBrief,promptPrice:fee,remaining:this.balance().remaining})
    }
-   payload=printRequest(input,artBrief)
   }
   const quote=await this.api(route+'?dry_run=true',payload);
   if(edit&&!quote.ok)return error('Magnific не подтвердил цену операции ('+quote.status+'). Генерация не запущена.',502);
@@ -344,7 +355,7 @@ export class TeamBudget {
   if(input.price!==amount||input.month!==period())return send({...this.memberState(member),...pricing,error:'Цена или месяц изменились. Списания не было. Проверьте сумму на кнопке и нажмите ещё раз.'},409);
   if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
   if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
-  if(print)this.rows('INSERT INTO prints (id,mood) VALUES(?,?)',id,input.mood);
+  if(print)this.rows('INSERT INTO prints (id,mood) VALUES(?,?)',id,null);
   if(edit)this.rows('INSERT INTO edits (id,operation,mask) VALUES(?,?,?)',id,input.flow,mask?.remote||null);
   // Never resend an uncertain paid request, even on an upstream timeout.
   const response=await this.api(route,payload);
@@ -362,7 +373,7 @@ export class TeamBudget {
   if(typeof remote!=='string'||!safeId.test(remote))return error('Проверьте историю в Magnific. Резерв сохранён.',502);
   this.rows('UPDATE jobs SET remote=? WHERE id=?',remote,id);
   if(!edit&&!print&&count>1)this.rows('INSERT INTO scenes VALUES(?,?)',id,count);
-  return send({...this.balance(),id,latestId:id,editMode:edit?input.flow:null,artBrief,seedPrompt:print?payload.prompt:undefined,coverMode:print?'print':null,printMood:print?input.mood:null,sceneCount:!edit&&!print&&count>1?count:0},202);
+  return send({...this.balance(),id,latestId:id,editMode:edit?input.flow:null,artBrief,seedPrompt:print?payload.prompt:undefined,coverMode:print?'print':null,printMood:null,sceneCount:!edit&&!print&&count>1?count:0},202);
  }
  async layerResult(remote,edit){
   let manifest=JSON.parse(edit.manifest||'null');
@@ -390,7 +401,16 @@ export class TeamBudget {
   }
   return this.accountCheck.result;
  }
- async api(path,body){
+ async improvePrice(){
+  if(this.promptList?.until>Date.now())return this.promptList.fee;
+  const res=await this.api('/credit-prices');
+  if(!res.ok)throw Error('prices');
+  const fee=promptPrice((await res.json()).data);
+  this.promptList={until:Date.now()+300000,fee};
+  return fee
+ }
+ api(path,body){return this.provider('/v2'+path,body)}
+ async provider(path,body){
   const h={'x-magnific-api-key':providerKey(this.env),'Accept':'application/json'};
   if(body)h['Content-Type']='application/json';
   return fetch(endpoint+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(25000)});
