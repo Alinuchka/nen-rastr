@@ -268,7 +268,7 @@ export class TeamBudget {
    catch{return error('Не удалось загрузить готовое изображение. Проверьте результат ещё раз без новой оплаты.',502)}
   }
   if(!['/api/quote','/api/generate'].includes(path))return error('Неизвестный адрес.',404);
-  let payload,mask;
+  let payload;
   const print=input.flow==='print';
   const edit=typeof input.flow==='string'&&Object.hasOwn(editPaths,input.flow);
   const route=edit?editPaths[input.flow]:model;
@@ -276,9 +276,8 @@ export class TeamBudget {
   if(edit){
    const staged=v=>typeof v==='string'&&uuid.test(v)&&this.one('SELECT remote,w,h FROM edit_files WHERE token=? AND member=? AND created>?',v,member,now-3600000);
    const source=staged(input.image);
-   mask=staged(input.mask);
-   if(!source?.remote||input.flow==='retouch'&&(!mask?.remote||mask.w!==source.w||mask.h!==source.h))return error('Фото или маска недоступны. Выберите область заново.');
-   try{payload=editRequest(input.flow,source.remote,mask?.remote,text)}catch(e){return error(e.message)}
+   if(!source?.remote)return error('Фото недоступно. Выберите его заново.');
+   try{payload=editRequest(input.flow,source.remote)}catch(e){return error(e.message)}
   }else
   try{
    payload=printRequest(input);
@@ -299,7 +298,7 @@ export class TeamBudget {
   if(amount>this.balance().remaining)return send({...this.memberState(member),error:'В этом месяце у команды не хватает кредитов. Лимит обновится 1-го числа.'},409);
   if(!this.reserve(id,member,amount))return error('Остатка уже не хватает или запрос отправлен ранее.',409);
   if(print)this.rows('INSERT INTO prints (id,mood) VALUES(?,?)',id,null);
-  if(edit)this.rows('INSERT INTO edits (id,operation,mask) VALUES(?,?,?)',id,input.flow,mask?.remote||null);
+  if(edit)this.rows('INSERT INTO edits (id,operation,mask) VALUES(?,?,?)',id,input.flow,null);
   // Never resend an uncertain paid request, even on an upstream timeout.
   const response=await this.api(route,payload);
   if(!response.ok){

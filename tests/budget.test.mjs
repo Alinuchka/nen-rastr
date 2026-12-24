@@ -183,25 +183,18 @@ test('Explicit upload destination is respected and unrelated private projects ar
  assert.equal((await stage(key)).status,502);
  assert.equal(info().puts,1);assert.equal(info().paid,0)
 });
-test('Only the author can edit with staged PNGs, a mask must match, duplicate retries are free',async t=>{
+test('Retired object replacement cannot reserve credits, layer splitting still checks author and duplicate jobs',async t=>{
  const {api,a,b,login,job,state,stage,info,price}=mockEdit(t),key=await login(a),other=await login(b);
  assert.equal((await stage('')).status,401);
- const image=(await (await stage(key)).json()).handle,mask=(await (await stage(key)).json()).handle;
- const item={...job(),image,mask,flow:'retouch',text:'Красная варежка',price:80};
- assert.equal((await api('generate',item,other)).status,400);
- assert.equal((await api('generate',{...item,mask:(await (await stage(key,15)).json()).handle},key)).status,400);
- assert.equal(info().puts,3);
- price(83);
- assert.equal((await api('generate',item,key)).status,409);assert.equal(info().paid,0);
- price(80);
- const parallel=await Promise.all([api('generate',item,key),api('generate',item,key)]);
- assert.deepEqual(parallel.map(r=>r.status).sort(),[202,409]);
- assert.equal(info().payload.edit_type,'precise');assert.equal(info().payload.mask_creation_id,'file_2');
- assert.equal(info().payload.creation_id,'file_1');assert.match(info().payload.prompt,/варежка/);
- assert.equal((await api('result',item,other)).status,404);
- assert.equal((await api('result',item,key)).status,200);assert.equal(info().paid,1);
- assert.equal((await (await api('status',{},key)).json()).editMode,'retouch');
- assert.equal(state.balance().remaining,4920)
+ const image=(await (await stage(key)).json()).handle;
+ const item={...job(),image,flow:'retouch',text:'Красная варежка',price:80};
+ for(const path of ['quote','generate'])assert.equal((await api(path,item,key)).status,409);
+ assert.equal(info().paid,0);assert.equal(state.balance().remaining,5000);
+ const split={...job(),image,flow:'layers',price:260};price(260);
+ assert.equal((await api('generate',split,other)).status,400);
+ const results=await Promise.all([api('generate',split,key),api('generate',split,key)]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[202,409]);
+ assert.equal(info().paid,1);assert.equal(state.balance().remaining,4740)
 });
 test('Auto Layers returns ordered private blocks and protects the monthly budget',async t=>{
  const {api,a,b,login,job,state,stage,info,price}=mockEdit(t),key=await login(a),other=await login(b);
@@ -720,4 +713,37 @@ test('Plain digits are free, descriptive requests still go to Magnific unchanged
  assert.equal(app.doc.layers[0].strength,0);
  assert.equal(app.doc.layers[0].outline,0);
  assert.equal($('topic').value,'')
+});
+
+test('Editable multiline text retains style after project round-trip, no distortion or automatic halftone',()=>{
+ const env={ctx:{measureText:t=>({width:t.length*55}),save(){},restore(){}},doc:{w:1080,h:1350}};
+ const part=(a,b)=>script.slice(script.indexOf(a),script.indexOf(b,script.indexOf(a)));
+ runInNewContext(part('const palette=', 'function fromPlan(')+part('function typeMetrics(', 'function focusText('),env);
+ const l=env.layer({kind:'text',text:'НЭН\nТекст для коллажа',font:'Georgia',bold:false,align:'right',strength:0,color:'#ff6526'});
+ env.fitText(l,160);assert.ok(l.w<=.941&&l.h<1);
+ const copy=env.layer(JSON.parse(JSON.stringify(l)));
+ assert.equal(JSON.stringify(copy),JSON.stringify(l));assert.equal(copy.kind,'text');assert.equal(copy.text,'НЭН\nТекст для коллажа');
+ assert.equal(copy.strength,0);assert.equal(copy.align,'right');assert.equal(copy.bold,false);
+ assert.equal(env.layer({kind:'text',font:'wrong'}).font,'Arial');
+ assert.equal(env.layer({kind:'photo',src:'old'},true).src,'old')
+});
+test('JPEG is default, and both PNG formats are still available',()=>{
+ const nodes={fileType:{value:'jpg'},export:{}},saved=[],drawn=[];
+ function canvas(){return {getContext:()=>({}),toBlob:(fn,type,q)=>fn({type,q})}}
+ const env={$:k=>nodes[k],doc:{layers:[{}]},canvas:canvas(),newCanvas:canvas,paint:()=>drawn.push('full'),drawLayers:(g,alpha)=>drawn.push(alpha),save:(b,ext)=>saved.push([b.type,ext,b.q])};
+ runInNewContext(script.slice(script.indexOf("$('fileType').onchange="),script.indexOf("$('open').onclick=")),env);
+ for(const format of ['jpg','png','alpha']){nodes.fileType.value=format;nodes.export.onclick()}
+ assert.deepEqual(saved,[['image/jpeg','.jpg',.95],['image/png','.png',.95],['image/png','.png',.95]]);
+ assert.deepEqual(drawn,['full','full',true]);
+ assert.doesNotMatch(html,/Заменить объект|Растр слоя|retouchApply|focusReplace/);
+ assert.match(html,/id="fileType"[^>]*><option value="jpg"/)
+});
+test('Keyboard shortcuts respect typing and clearing selection',()=>{
+ const events={},ops=[],nodes={modal:{open:false},zone:{addEventListener:(k,f)=>events[k]=f},shortcuts:{},copy:{click:()=>ops.push('copy')}};
+ const l={x:.5,y:.5},env={job:null,drag:null,art:{contains:()=>false},document:{addEventListener:(k,f)=>events[k]=f},$:id=>nodes[id],mode:'obj',active:()=>l,addText:()=>ops.push('T'),choose:i=>ops.push(i),remember(){},doc:{w:100,h:100},redraw(){},clamp:(x,a,b)=>Math.max(a,Math.min(b,x))};
+ runInNewContext(script.slice(script.indexOf('let copiedLayer='),script.indexOf('const fail=message')),env);
+ const press=(code,extra={})=>events.keydown({code,target:{tagName:'BODY'},preventDefault(){},...extra});
+ press('KeyT',{target:{tagName:'TEXTAREA'}});press('KeyT');press('KeyD',{metaKey:true});press('ArrowRight',{shiftKey:true});
+ press('Escape');events.pointerdown({button:0,target:{}});
+ assert.deepEqual(ops,['T','copy',-1,-1]);assert.equal(l.x,.6)
 });

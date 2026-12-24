@@ -1,13 +1,11 @@
 // A remote ID is never accepted from the browser. The server binds uploaded
-// images, masks and returned design blocks to the active team member.
+// images and returned design blocks to the active team member.
 const validId=s=>typeof s==='string'&&/^[\w-]{1,80}$/.test(s);
-export const editPaths={retouch:'/images/retouch',layers:'/designs/auto-layers'};
-export function editRequest(flow,image,mask,text){
+export const editPaths={layers:'/designs/auto-layers'};
+export function editRequest(flow,image){
  if(!validId(image))throw Error('Фото недоступно.');
  if(flow==='layers')return {creation_id:image,num_layers:4,separate_texts:false,vectorize:false,name:'НЭН Фотосцена'};
- if(flow!=='retouch'||!validId(mask)||image===mask||typeof text!=='string'||!text.trim()||text.length>1100)throw Error('Опишите, что должно появиться в выделенной области.');
- return {creation_id:image,mask_creation_id:mask,mode:'replace',edit_type:'precise',model:'retouch-precise-ideogram-4-5',
-  prompt:'Replace only the selected object with: '+text.trim()+'. Match its position, scale, the direction of light, perspective, and any contact with hands and surrounding subjects. Natural photographic details. Match the original monochrome and any explicitly requested colour. No lettering, graphic effects, outlines, grain or halftone.'}
+ throw Error('Операция недоступна.');
 }
 export async function readPNG(req){
  const max=12*1024*1024;
