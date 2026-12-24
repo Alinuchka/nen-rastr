@@ -633,12 +633,13 @@ test('The same request path adds a single cutout or a whole action and preserves
  app.state.collageFlows=true;
  runInNewContext(script.slice(script.indexOf('function snapshot()'),script.indexOf('function notice('))+
    script.slice(script.indexOf('function printPlan('),script.indexOf('function placeScene(')),app);
- for(const text of ['книжка','две большие цифры тройки грызут дневник']){
+ for(const text of ['  книжка\n  ','две большие цифры тройки грызут дневник']){
   $('topic').value=doc.topic=text;
   await Promise.all([app.go('scene'),app.go('scene')]);
   assert.deepEqual(panels,[]);
   assert.equal(doc.layers.at(-1).request,text);assert.equal(doc.layers.at(-1).prompt,text);
-  assert.equal(doc.layers.at(-1).name,text);assert.equal(doc.topic,'');
+  assert.equal(doc.layers.at(-1).name,text.trim());
+  assert.equal(calls.at(-2).text,text);assert.equal(doc.topic,'');
   if(doc.layers.length===2)Object.assign(doc.layers[1],{x:.22,y:.7,h:.41,angle:17});
  }
  assert.equal(doc.layers.length,3);assert.equal(doc.layers[0],old);
@@ -667,16 +668,15 @@ test('Transparent export draws all user layers in order, without the backdrop or
  env.drawLayers({drawImage:c=>output.push(c.name)},true);assert.deepEqual(output,['book','circle']);
  output.length=0;env.drawLayers({drawImage:c=>output.push(c.name)},false);assert.deepEqual(output,['dots','book','circle'])
 });
-test('Six literal prompts use the same technical suffix and one native transparent image each',async t=>{
+test('Literal prompts reach Magnific unchanged, including whitespace',async t=>{
  const {api,login,a,job,stats,state}=setup(t),key=await login(a);
- const suffix=printRequest({text:'x'}).prompt.slice(1);
- for(const text of ['Раскрытый школьный дневник','Девочка в шапке Санта-Клауса','Портрет девочки в шапке Санта-Клауса','Девочка смотрит на Санта-Клауса','Две большие мультяшные цифры 3 грызут школьный дневник','Капли дождя, вырезанные из бумаги']){
+ for(const text of ['  Текст\n«как есть»  ','Раскрытый школьный дневник','Девочка в шапке Санта-Клауса','Портрет девочки в шапке Санта-Клауса','Девочка смотрит на Санта-Клауса','Две большие мультяшные цифры 3 грызут школьный дневник','Капли дождя, вырезанные из бумаги']){
   const item={...job(),text,aspect:'9:16',mood:'holiday',prepared:'extra',layout:{color:'red'},idea:'extra'};
   assert.equal((await api('generate',item,key)).status,202);
-  assert.deepEqual(stats.payload,{prompt:text+suffix,transparent_background:true,aspect_ratio:'1:1',resolution:'1.5k',count:1})
+  assert.deepEqual(stats.payload,{prompt:text,transparent_background:true,aspect_ratio:'1:1',resolution:'1.5k',count:1})
  }
  for(const path of ['ideas','brief'])assert.equal((await api(path,job(),key)).status,404);
- assert.equal(stats.paid,6);assert.equal(state.balance().remaining,4850)
+ assert.equal(stats.paid,7);assert.equal(state.balance().remaining,4825)
 });
 test('Native whites survive, opaque and false alpha are rejected, uniform borders are removed',()=>{
  const env={};
